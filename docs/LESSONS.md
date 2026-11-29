@@ -110,6 +110,10 @@
 
 - **L53 Flutter-OH 的构建产物目录随 SDK 版本漂移（`build/ohos/app/` vs `build/ohos/outputs/default/`），跨端脚本别写死**。证据：release.yml 的签名步骤写死 `build/ohos/outputs/default/ohos-default-unsigned.app`，实际 2026-11-17 的 Flutter-OH 产物在 `build/ohos/app/` → `hap-sign-tool` 报 `11017001 Read zip file failed`。正解：`find build/ohos -name 'ohos-default-unsigned.app' | head -1` 定位，输出同目录。判据：**跨端/多版本工具链的产物路径一律「运行时定位」而非写死**；同族还有 NDK/CMake 目录。**Seen 1× (11-17)**
 
+## 2026-11-29 LCode Worker 迁移
+
+- **多 WebView 的文档开始脚本更新事件必须带所属视图 ID，接收端按 ID 过滤。** 证据：鸿蒙实现原先订阅共享事件后直接替换 `startScripts`，存在兄弟 WebView 使用同一房间脚本的路径（`e059ede`）。正例是只更新接收 ID 匹配的视图，反例是按全局事件名更新全部实例。**Seen 1× (11-29)**
+
 ## 升级区（Seen ≥ 3 → 编码与验收标准 的指针）
 
 - 无（账本刚开册）。
