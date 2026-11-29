@@ -119,7 +119,7 @@ void main() {
 
   setUp(() {
     PackageInfo.setMockInitialValues(
-      appName: 'ZRemote',
+      appName: 'LCode',
       packageName: 'cn.song.zremote',
       version: '2.0.1',
       buildNumber: '9',

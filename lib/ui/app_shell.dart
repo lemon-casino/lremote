@@ -211,7 +211,7 @@ class _WideDeviceRail extends ConsumerWidget {
               Image.asset('assets/brand/mark.png', width: 20, height: 20),
               const SizedBox(width: 8),
               Text(
-                'ZREMOTEX',
+                l10n.appName,
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,

@@ -1,13 +1,13 @@
-# ZRemoteX
+# LCode
 
 [中文](README.md) | **English**
 
-ZRemoteX brings LCode desktop remote control to Android, iOS, and HarmonyOS NEXT. Pair your phone to open the LCode web workspace inside the app.
+LCode mobile brings remote control for LCode desktop to Android, iOS, and HarmonyOS NEXT. Pair your phone to open the LCode web workspace inside the app.
 
 ## Pair a device
 
 1. In LCode on your computer, open Remote Control and start listening for connections.
-2. In ZRemoteX, scan the desktop QR code or paste the HTTPS pairing link from your computer.
+2. In LCode, scan the desktop QR code or paste the HTTPS pairing link from your computer.
 3. Approve the device on your computer. The workspace opens once pairing finishes. Reopen authorized sessions from the device list.
 
 Hosted and self-hosted Workers use the same pairing flow. If a pairing link expires or the desktop revokes access, get a fresh link from LCode. Importing a fresh link for the same room updates its saved device. For devices previously set up with ZCode, add them again from LCode on your computer.
@@ -36,4 +36,4 @@ flutter build hap --release --no-codesign
 
 ## Credits and license
 
-ZRemoteX is a fork of [pjpv/zremote](https://github.com/pjpv/zremote) under the MIT License, with upstream attribution retained. [LICENSE](LICENSE)
+LCode is a fork of [pjpv/zremote](https://github.com/pjpv/zremote) under the MIT License, with upstream attribution retained. [LICENSE](LICENSE)

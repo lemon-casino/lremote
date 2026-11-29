@@ -914,6 +914,7 @@ class _VersionFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return FutureBuilder<PackageInfo>(
       future: _info,
       builder: (context, snapshot) {
@@ -931,7 +932,7 @@ class _VersionFooter extends StatelessWidget {
                   textBaseline: TextBaseline.alphabetic,
                   children: [
                     Text(
-                      'ZRemoteX',
+                      l10n.appName,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,

@@ -1,6 +1,6 @@
 # 子系统-LCode远控
 
-ZRemoteX 嵌入 LCode 远控 Worker 提供的 Web 工作区。Flutter 管理设备列表、本机访问和 WebView 生命周期。LCode 桌面、Web 工作区和 Worker 按各自的协议处理授权、连接与会话。
+LCode 移动端嵌入远控 Worker 提供的 Web 工作区。Flutter 管理设备列表、本机访问和 WebView 生命周期。LCode 桌面、Web 工作区和 Worker 按各自的协议处理授权、连接与会话。
 
 ## 配对与设备身份
 
@@ -18,7 +18,7 @@ ZRemoteX 嵌入 LCode 远控 Worker 提供的 Web 工作区。Flutter 管理设�
 ```mermaid
 sequenceDiagram
     participant U as 手机用户
-    participant A as ZRemoteX
+    participant A as LCode 移动端
     participant P as Web 工作区
     participant W as Worker
     participant D as LCode 桌面

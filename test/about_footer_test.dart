@@ -23,7 +23,7 @@ void main() {
         .setMockMethodCallHandler(
           packageInfoChannel,
           (call) async => {
-            'appName': 'ZRemote',
+            'appName': 'LCode',
             'packageName': 'cn.song.zremote',
             'version': '1.4.0',
             'buildNumber': '7',

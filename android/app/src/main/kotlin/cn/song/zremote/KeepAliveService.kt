@@ -142,7 +142,7 @@ class KeepAliveService : Service() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("ZRemote 后台守护中")
+            .setContentTitle("LCode 后台守护中")
             .setContentText("正在保持会话监控与事件通知")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent)

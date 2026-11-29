@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "ZRemoteX HarmonyOS"
+      "value": "LCode HarmonyOS"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "ZRemoteX"
+      "value": "LCode"
     },
     {
       "name": "EntryAbility_label",
-      "value": "ZRemoteX"
+      "value": "LCode"
     },
     {
       "name": "permission_camera_reason",

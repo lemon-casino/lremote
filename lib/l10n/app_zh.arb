@@ -197,7 +197,7 @@
   "@scannerPermTitle": {
     "description": "Scanner permission denied error title"
   },
-  "scannerPermBody": "扫码导入需要相机权限。请在系统设置中允许 ZRemoteX 使用相机后返回。",
+  "scannerPermBody": "扫码导入需要相机权限。请在系统设置中允许 LCode 使用相机后返回。",
   "@scannerPermBody": {
     "description": "Scanner permission denied error body"
   },
@@ -262,9 +262,9 @@
   "@retry": {
     "description": "Error banner retry button tooltip"
   },
-  "lockTitle": "ZRemoteX",
-  "@lockTitle": {
-    "description": "Biometric lock screen heading (brand name)"
+  "appName": "LCode",
+  "@appName": {
+    "description": "Application display name"
   },
   "lockActionPrimary": "轻触面容 / 指纹解锁",
   "@lockActionPrimary": {
@@ -278,15 +278,15 @@
   "@lockFooter": {
     "description": "Lock screen footer meta line"
   },
-  "unlockReason": "验证以解锁 ZRemoteX",
+  "unlockReason": "验证以解锁 LCode",
   "@unlockReason": {
     "description": "localizedReason passed to system biometric prompt for unlocking"
   },
-  "biometricEnableReason": "验证以开启 ZRemoteX 生物识别锁",
+  "biometricEnableReason": "验证以开启 LCode 生物识别锁",
   "@biometricEnableReason": {
     "description": "localizedReason when toggling the lock on"
   },
-  "biometricDisableReason": "验证以关闭 ZRemoteX 生物识别锁",
+  "biometricDisableReason": "验证以关闭 LCode 生物识别锁",
   "@biometricDisableReason": {
     "description": "localizedReason when toggling the lock off"
   },

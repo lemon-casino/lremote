@@ -31,7 +31,7 @@ class ZRemoteApp extends ConsumerWidget {
     final appearance = ref.watch(appearanceProvider);
     final relockSeconds = ref.watch(relockDelayProvider);
     return MaterialApp(
-      title: 'ZRemoteX',
+      onGenerateTitle: (context) => AppLocalizations.of(context)!.appName,
       debugShowCheckedModeBanner: false,
       theme: ZT.theme(Brightness.light),
       // P3-3：oled 档 = dark 亮度 + 纯黑调色板。
@@ -210,7 +210,7 @@ class _BiometricGateState extends ConsumerState<BiometricGate>
                                   _SenseHalo(animated: widget.haloAnimated),
                                   const SizedBox(height: 24),
                                   Text(
-                                    l10n.lockTitle,
+                                    l10n.appName,
                                     style: TextStyle(
                                       fontSize: 20,
                                       fontWeight: FontWeight.w700,

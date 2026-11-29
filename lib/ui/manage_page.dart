@@ -53,7 +53,7 @@ class ManagePage extends ConsumerWidget {
                     Image.asset('assets/brand/mark.png', width: 24, height: 24),
                     const SizedBox(width: 10),
                     Text(
-                      'ZREMOTEX',
+                      l10n.appName,
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -912,6 +912,7 @@ class _TopologyFigure extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final zt = context.zt;
+    final l10n = AppLocalizations.of(context)!;
     Widget node(IconData icon, String label, {required bool accent}) {
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -975,7 +976,7 @@ class _TopologyFigure extends StatelessWidget {
             ],
           ),
         ),
-        node(Icons.phone_iphone, 'ZRemoteX', accent: true),
+        node(Icons.phone_iphone, l10n.appName, accent: true),
       ],
     );
   }
