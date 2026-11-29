@@ -16,6 +16,7 @@ import '../services/worker_webview.dart';
 import '../state/session_pool.dart';
 import '../state/session_status.dart';
 import 'haptics.dart';
+import 'manage_page.dart';
 import 'worker_toolbox_sheet.dart';
 
 final _documentStartSupported = FutureProvider<bool>((ref) async {
@@ -377,6 +378,10 @@ class _SessionViewState extends ConsumerState<SessionView> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(status),
+            if (session == SessionStatus.offline) ...[
+              const SizedBox(height: 8),
+              Text(l10n.errorBannerDetail),
+            ],
             const SizedBox(height: 8),
             Text(l10n.roomIdShort(widget.device.roomIdSuffix)),
             if (origin != null) SelectableText(origin),
@@ -475,6 +480,13 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final l10n = AppLocalizations.of(context)!;
     final canOpen = supported?.asData?.value == true;
     final unsupported = supported?.asData?.value == false;
+    final isOffline =
+        ref.watch(
+          sessionStatusProvider.select(
+            (statuses) => statuses[widget.device.id],
+          ),
+        ) ==
+        SessionStatus.offline;
     final hasError =
         room == null || unsupported || _status == SessionStatus.error;
 
@@ -492,6 +504,17 @@ class _SessionViewState extends ConsumerState<SessionView> {
           ),
           title: Text(widget.device.displayName(l10n)),
           actions: [
+            if (isOffline)
+              IconButton(
+                key: const Key('session-replace-link'),
+                icon: const Icon(Icons.link_rounded),
+                tooltip: l10n.menuReplace,
+                onPressed: () => ManagePage.showReplacePairingLink(
+                  context,
+                  ref,
+                  widget.device,
+                ),
+              ),
             IconButton(
               key: const Key('session-toolbox'),
               icon: const Icon(Icons.grid_view_rounded),

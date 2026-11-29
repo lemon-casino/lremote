@@ -5,14 +5,16 @@ import AbilityConstant from '@ohos.app.ability.AbilityConstant';
 import { ZRemoteDeepLinkChannel } from '../plugins/ZRemoteDeepLinkChannel';
 import { ZRemoteKeepAliveChannel } from '../plugins/ZRemoteKeepAliveChannel';
 import { ZRemoteAppSettingsChannel } from '../plugins/ZRemoteAppSettingsChannel';
+import { LLinkWebViewProxyChannel } from '../plugins/LLinkWebViewProxyChannel';
 
 /**
  * LLink 鸿蒙入口 Ability。
  *
- * 注册三条手写 MethodChannel（对齐 Android MainActivity 语义）：
+ * 注册手写 MethodChannel（对齐 Android MainActivity 语义）：
  * - zremote/deeplink：冷启动 want.uri / onNewWant 热启动链接；
  * - zremote/keepalive：长时任务（TASK_KEEPING）后台守护；
  * - zremote/app：跳转系统设置应用信息页。
+ * - llink/webview-proxy：设置和清除 ArkWeb 代理。
  */
 export default class EntryAbility extends FlutterAbility {
   private deepLinkChannel: ZRemoteDeepLinkChannel | null = null;
@@ -41,5 +43,6 @@ export default class EntryAbility extends FlutterAbility {
     this.deepLinkChannel.register(messenger);
     new ZRemoteKeepAliveChannel(this.context).register(messenger);
     new ZRemoteAppSettingsChannel(this.context).register(messenger);
+    new LLinkWebViewProxyChannel().register(messenger);
   }
 }

@@ -19,6 +19,7 @@ import '../theme.dart';
 import 'about_page.dart';
 import 'haptics.dart';
 import 'platform_limits_section.dart';
+import 'proxy_settings_page.dart';
 import 'section_label.dart';
 import 'sheet_shell.dart';
 
@@ -163,6 +164,18 @@ class SettingsPage extends ConsumerWidget {
                         .set(ref.read(deviceListProvider).length);
                     Navigator.of(context).pop();
                   },
+                ),
+                const _GroupDivider(),
+                _TileRow(
+                  icon: Icons.settings_ethernet,
+                  title: l10n.proxySettingsTitle,
+                  subtitle: l10n.proxySettingsSubtitle,
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const ProxySettingsPage(),
+                    ),
+                  ),
                 ),
                 const _GroupDivider(),
                 const _RestoreTile(),

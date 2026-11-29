@@ -5,15 +5,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zremote/l10n/app_localizations.dart';
 import 'package:zremote/models/device.dart';
 import 'package:zremote/state/session_pool.dart';
+import 'package:zremote/state/session_status.dart';
 import 'package:zremote/ui/session_view.dart';
 
 class _SavedDevices extends DeviceListNotifier {
   _SavedDevices(this.device);
 
   final RemoteDevice device;
+  String? replacedId;
+  RemoteDevice? invitation;
 
   @override
   List<RemoteDevice> build() => [device];
+
+  @override
+  Future<void> replaceLink(String id, RemoteDevice parsed) async {
+    replacedId = id;
+    invitation = parsed;
+  }
 }
 
 void main() {
@@ -75,5 +84,59 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('test-secret-invitation'), findsNothing);
+  });
+
+  testWidgets('offline session can replace its room with a fresh invitation', (
+    tester,
+  ) async {
+    final device = RemoteDevice(
+      id: 'saved-device',
+      baseUrl: 'https://relay.example/p/original-room',
+      roomId: 'original-room',
+      label: 'Desktop',
+      createdAt: DateTime.utc(2026, 11, 29),
+    );
+    final devices = _SavedDevices(device);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [deviceListProvider.overrideWith(() => devices)],
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: SessionView(device: device),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(SessionView));
+    final container = ProviderScope.containerOf(context, listen: false);
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final replaceButton = find.byKey(const Key('session-replace-link'));
+    expect(replaceButton, findsNothing);
+    container
+        .read(sessionStatusProvider.notifier)
+        .report(device.id, SessionStatus.offline);
+    await tester.pumpAndSettle();
+
+    await tester.tap(replaceButton);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.replaceScan), findsOneWidget);
+    await tester.tap(find.text(l10n.replacePaste));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(EditableText),
+      'https://new-relay.example/p/replaced-room#c=new-pairing-token',
+    );
+    await tester.pump();
+    await tester.tap(find.text(l10n.commonSave));
+    await tester.pumpAndSettle();
+
+    expect(devices.replacedId, device.id);
+    expect(
+      devices.invitation?.baseUrl,
+      'https://new-relay.example/p/replaced-room',
+    );
+    expect(devices.invitation?.capability, 'new-pairing-token');
   });
 }

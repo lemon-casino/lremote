@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,7 +9,9 @@ import '../models/device_label.dart';
 import '../services/deep_link.dart';
 import '../services/device_import.dart';
 import '../services/link_builder.dart';
+import '../services/webview_proxy.dart';
 import '../state/keepalive.dart';
+import '../state/proxy_settings.dart';
 import '../state/session_pool.dart';
 import '../state/session_status.dart';
 import '../theme.dart';
@@ -32,6 +36,10 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   bool _handlingDeepLink = false;
+  late final _webViewProxy = ref.read(webViewProxyProvider);
+  WebViewProxyRoute? _requestedProxy;
+  Future<bool>? _proxyChange;
+  ({bool isolated, bool ready, String? activeId})? _sessionAvailability;
 
   @override
   void initState() {
@@ -46,6 +54,15 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void dispose() {
     DeepLinkService.unlisten(_handleDeepLink);
+    unawaited(
+      (_proxyChange ?? Future.value(true)).then((_) async {
+        try {
+          await _webViewProxy.apply(null);
+        } catch (_) {
+          // The relay has already been closed.
+        }
+      }),
+    );
     super.dispose();
   }
 
@@ -116,10 +133,48 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
   }
 
+  void _requestProxy(WebViewProxyRoute? route) {
+    _requestedProxy = route;
+    final previous = _proxyChange;
+    final detached = WidgetsBinding.instance.endOfFrame;
+    late final Future<bool> change;
+    change = detached.then((_) async {
+      await previous;
+      if (!mounted || !identical(_proxyChange, change)) return false;
+      try {
+        await _webViewProxy.apply(route);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+    _proxyChange = change;
+  }
+
+  void _forgetSuspendedSessions(bool isolated, String? activeId, bool ready) {
+    final availability = (
+      isolated: isolated,
+      ready: ready,
+      activeId: isolated && ready ? activeId : null,
+    );
+    if (availability == _sessionAvailability) return;
+    _sessionAvailability = availability;
+    if (!isolated && ready) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _sessionAvailability != availability) return;
+      final statuses = ref.read(sessionStatusProvider);
+      final notifier = ref.read(sessionStatusProvider.notifier);
+      for (final id in statuses.keys) {
+        if (id != availability.activeId) notifier.forget(id);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final devices = ref.watch(deviceListProvider);
     final active = ref.watch(activeTabProvider);
+    final proxyState = ref.watch(proxySettingsProvider);
 
     ref.watch(keepAliveControllerProvider);
 
@@ -131,53 +186,136 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
     });
 
-    final sessionPanes = <Widget>[
-      for (final d in devices)
-        KeyedSubtree(
-          key: ValueKey(d.id),
-          child: SessionView(device: d),
-        ),
-    ];
+    final activeDevice = active < devices.length ? devices[active] : null;
+    final proxy = proxyState.asData?.value;
+    final isolated = proxy != null && devices.any((d) => proxy.appliesTo(d.id));
+    final needsProxy =
+        activeDevice != null && (proxy?.appliesTo(activeDevice.id) ?? false);
+    final worker = needsProxy ? Uri.tryParse(activeDevice.baseUrl) : null;
+    final WebViewProxyRoute? route =
+        proxy != null && worker != null && proxy.isValid
+        ? (
+            worker: worker,
+            kind: proxy.kind,
+            host: proxy.host,
+            port: proxy.port,
+            username: proxy.username,
+            password: proxy.password,
+          )
+        : null;
+    if (_requestedProxy != route) _requestProxy(route);
 
     return Scaffold(
       body: SafeArea(
         top: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            // P4-5：≥600dp 双栏（左设备列表栏 + 右当前会话）；窄屏保持
-            // IndexedStack（含 ManagePage 管理页）不变。
-            final wide = constraints.maxWidth >= kWideBreakpoint;
-            if (!wide) {
-              return IndexedStack(
-                index: active.clamp(0, devices.length),
-                children: [...sessionPanes, const ManagePage()],
-              );
-            }
-            final showSession = active < devices.length && devices.isNotEmpty;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  width: kRailWidth,
-                  child: _WideDeviceRail(
-                    devices: devices,
-                    activeId: showSession ? devices[active].id : null,
-                    onPick: (id) {
-                      final i = devices.indexWhere((d) => d.id == id);
-                      if (i >= 0) ref.read(activeTabProvider.notifier).set(i);
+        child: FutureBuilder<bool>(
+          future: _proxyChange,
+          builder: (context, snapshot) {
+            final routePending =
+                _proxyChange != null &&
+                snapshot.connectionState != ConnectionState.done;
+            final failed =
+                proxyState.hasError ||
+                (needsProxy && route == null) ||
+                (!routePending && snapshot.data == false);
+            final ready = !failed && proxy != null && !routePending;
+            _forgetSuspendedSessions(isolated, activeDevice?.id, ready);
+            final sessionPanes = <Widget>[
+              for (final d in devices)
+                if (ready && (!isolated || d.id == activeDevice?.id))
+                  SessionView(key: ValueKey(d.id), device: d)
+                else if (d.id == activeDevice?.id)
+                  _ProxySessionPlaceholder(
+                    error: failed,
+                    onRetry: () {
+                      if (proxyState.hasError) {
+                        ref.invalidate(proxySettingsProvider);
+                      } else {
+                        setState(() => _requestProxy(route));
+                      }
                     },
-                  ),
-                ),
-                Container(width: 0.8, color: context.zt.hairline),
-                Expanded(
-                  child: IndexedStack(
+                    onManage: () => ref
+                        .read(activeTabProvider.notifier)
+                        .set(devices.length),
+                  )
+                else
+                  const SizedBox.shrink(),
+              const ManagePage(),
+            ];
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                // P4-5：≥600dp 双栏（左设备列表栏 + 右当前会话）；窄屏保持
+                // IndexedStack（含 ManagePage 管理页）不变。
+                final wide = constraints.maxWidth >= kWideBreakpoint;
+                if (!wide) {
+                  return IndexedStack(
                     index: active.clamp(0, devices.length),
-                    children: [...sessionPanes, const ManagePage()],
-                  ),
-                ),
-              ],
+                    children: sessionPanes,
+                  );
+                }
+                final showSession =
+                    active < devices.length && devices.isNotEmpty;
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: kRailWidth,
+                      child: _WideDeviceRail(
+                        devices: devices,
+                        activeId: showSession ? devices[active].id : null,
+                        onPick: (id) {
+                          final i = devices.indexWhere((d) => d.id == id);
+                          if (i >= 0) {
+                            ref.read(activeTabProvider.notifier).set(i);
+                          }
+                        },
+                      ),
+                    ),
+                    Container(width: 0.8, color: context.zt.hairline),
+                    Expanded(
+                      child: IndexedStack(
+                        index: active.clamp(0, devices.length),
+                        children: sessionPanes,
+                      ),
+                    ),
+                  ],
+                );
+              },
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _ProxySessionPlaceholder extends StatelessWidget {
+  const _ProxySessionPlaceholder({
+    required this.error,
+    required this.onRetry,
+    required this.onManage,
+  });
+
+  final bool error;
+  final VoidCallback onRetry;
+  final VoidCallback onManage;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (error) ...[
+              Text(l10n.proxySettingsRouteFailed, textAlign: TextAlign.center),
+              TextButton(onPressed: onRetry, child: Text(l10n.retry)),
+            ] else
+              const CircularProgressIndicator(),
+            TextButton(onPressed: onManage, child: Text(l10n.manageTitle)),
+          ],
         ),
       ),
     );

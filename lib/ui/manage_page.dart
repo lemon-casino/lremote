@@ -247,6 +247,151 @@ class ManagePage extends ConsumerWidget {
     }
     await _addDevice(context, ref, device);
   }
+
+  static Future<void> showReplacePairingLink(
+    BuildContext context,
+    WidgetRef ref,
+    RemoteDevice device,
+  ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final action = await showZrSheet<String>(
+      context: context,
+      builder: (sheetContext) {
+        final zt = sheetContext.zt;
+        Widget entry({
+          required IconData icon,
+          required String label,
+          required String sub,
+          required String value,
+        }) => Container(
+          margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+          decoration: BoxDecoration(
+            color: zt.surfaceHi,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: zt.hairline, width: 0.8),
+          ),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            leading: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: zt.accentSubtle,
+              ),
+              child: Icon(icon, size: 19, color: zt.accent),
+            ),
+            trailing: Icon(Icons.chevron_right, size: 20, color: zt.textLo),
+            title: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: zt.textHi,
+              ),
+            ),
+            subtitle: Text(
+              sub,
+              style: TextStyle(fontSize: 11.5, color: zt.textLo),
+            ),
+            onTap: () => Navigator.pop(sheetContext, value),
+          ),
+        );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.replaceSheetTitle,
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                            color: zt.textHi,
+                          ),
+                        ),
+                      ),
+                      _RoundCloseButton(
+                        onTap: () => Navigator.pop(sheetContext),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    l10n.replaceSheetBody(device.displayName(l10n)),
+                    style: TextStyle(fontSize: 13, color: zt.textLo),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            entry(
+              icon: Icons.qr_code_scanner,
+              label: l10n.replaceScan,
+              sub: l10n.replaceScanSub,
+              value: 'scan',
+            ),
+            entry(
+              icon: Icons.content_paste,
+              label: l10n.replacePaste,
+              sub: l10n.replacePasteSub,
+              value: 'paste',
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+              child: SizedBox(
+                width: double.infinity,
+                child: TactileButton(
+                  label: l10n.commonCancel,
+                  onPressed: () => Navigator.pop(sheetContext),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (action == null || !context.mounted) return;
+    switch (action) {
+      case 'scan':
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => ScannerPage(replaceOf: device),
+          ),
+        );
+      case 'paste':
+        final text = await showDialog<String>(
+          context: context,
+          builder: (dialogContext) => _PasteDialog(
+            l10n: l10n,
+            title: l10n.replacePasteDialogTitle,
+            actionLabel: l10n.commonSave,
+          ),
+        );
+        if (text == null || !context.mounted) return;
+        final parsed = LinkBuilder.parse(text);
+        if (parsed == null) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(AppLocalizations.of(context)!.importFailed),
+              ),
+            );
+          }
+          return;
+        }
+        await _applyReplaceLink(context, ref, device, parsed);
+    }
+  }
 }
 
 Future<void> _addDevice(
@@ -1177,7 +1322,11 @@ class _DeviceCard extends ConsumerWidget {
                             case 'rename':
                               await _rename(context, ref);
                             case 'replace':
-                              await _replace(context, ref);
+                              await ManagePage.showReplacePairingLink(
+                                context,
+                                ref,
+                                device,
+                              );
                             case 'delete':
                               await _confirmDelete(context, ref);
                           }
@@ -1397,7 +1546,7 @@ class _DeviceCard extends ConsumerWidget {
             .read(deviceListProvider.notifier)
             .setPinned(device.id, !pinned);
       case 'replace':
-        await _replace(context, ref);
+        await ManagePage.showReplacePairingLink(context, ref, device);
       case 'copy':
         ZrHaptics.tap();
         final url = Uri.parse(device.baseUrl).removeFragment().toString();
@@ -1517,147 +1666,6 @@ class _DeviceCard extends ConsumerWidget {
     final ok = name != null && name.trim().isNotEmpty;
     if (ok && context.mounted) {
       await ref.read(deviceListProvider.notifier).rename(device.id, name);
-    }
-  }
-
-  Future<void> _replace(BuildContext context, WidgetRef ref) async {
-    final l10n = AppLocalizations.of(context)!;
-    final action = await showZrSheet<String>(
-      context: context,
-      builder: (sheetContext) {
-        final zt = sheetContext.zt;
-        Widget entry({
-          required IconData icon,
-          required String label,
-          required String sub,
-          required String value,
-        }) => Container(
-          margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-          decoration: BoxDecoration(
-            color: zt.surfaceHi,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: zt.hairline, width: 0.8),
-          ),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-            leading: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                color: zt.accentSubtle,
-              ),
-              child: Icon(icon, size: 19, color: zt.accent),
-            ),
-            trailing: Icon(Icons.chevron_right, size: 20, color: zt.textLo),
-            title: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: zt.textHi,
-              ),
-            ),
-            subtitle: Text(
-              sub,
-              style: TextStyle(fontSize: 11.5, color: zt.textLo),
-            ),
-            onTap: () => Navigator.pop(sheetContext, value),
-          ),
-        );
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          l10n.replaceSheetTitle,
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.3,
-                            color: zt.textHi,
-                          ),
-                        ),
-                      ),
-                      _RoundCloseButton(
-                        onTap: () => Navigator.pop(sheetContext),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    l10n.replaceSheetBody(device.displayName(l10n)),
-                    style: TextStyle(fontSize: 13, color: zt.textLo),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            entry(
-              icon: Icons.qr_code_scanner,
-              label: l10n.replaceScan,
-              sub: l10n.replaceScanSub,
-              value: 'scan',
-            ),
-            entry(
-              icon: Icons.content_paste,
-              label: l10n.replacePaste,
-              sub: l10n.replacePasteSub,
-              value: 'paste',
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
-              child: SizedBox(
-                width: double.infinity,
-                child: TactileButton(
-                  label: l10n.commonCancel,
-                  onPressed: () => Navigator.pop(sheetContext),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-    if (action == null || !context.mounted) return;
-    switch (action) {
-      case 'scan':
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            fullscreenDialog: true,
-            builder: (_) => ScannerPage(replaceOf: device),
-          ),
-        );
-      case 'paste':
-        final text = await showDialog<String>(
-          context: context,
-          builder: (dialogContext) => _PasteDialog(
-            l10n: l10n,
-            title: l10n.replacePasteDialogTitle,
-            actionLabel: l10n.commonSave,
-          ),
-        );
-        if (text == null || !context.mounted) return;
-        final parsed = LinkBuilder.parse(text);
-        if (parsed == null) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(AppLocalizations.of(context)!.importFailed),
-              ),
-            );
-          }
-          return;
-        }
-        await _applyReplaceLink(context, ref, device, parsed);
     }
   }
 

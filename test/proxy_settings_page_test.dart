@@ -1,0 +1,143 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zremote/l10n/app_localizations.dart';
+import 'package:zremote/models/device.dart';
+import 'package:zremote/state/proxy_settings.dart';
+import 'package:zremote/state/session_pool.dart';
+import 'package:zremote/ui/proxy_settings_page.dart';
+
+class _ProxySettingsRecorder extends ProxySettingsNotifier {
+  _ProxySettingsRecorder({this.initial = const ProxySettings()});
+
+  final ProxySettings initial;
+  final saved = <ProxySettings>[];
+
+  @override
+  Future<ProxySettings> build() async => initial;
+
+  @override
+  Future<void> save(ProxySettings settings) async {
+    saved.add(settings);
+    state = AsyncData(settings);
+  }
+}
+
+class _DeviceList extends DeviceListNotifier {
+  _DeviceList(this.devices);
+
+  final List<RemoteDevice> devices;
+
+  @override
+  List<RemoteDevice> build() => devices;
+}
+
+Future<void> _open(
+  WidgetTester tester,
+  _ProxySettingsRecorder recorder, {
+  List<RemoteDevice> devices = const [],
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        proxySettingsProvider.overrideWith(() => recorder),
+        deviceListProvider.overrideWith(() => _DeviceList(devices)),
+      ],
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const ProxySettingsPage(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Finder _control(String name) => find.byKey(ValueKey('proxy-settings-$name'));
+
+Future<void> _save(WidgetTester tester) async {
+  await tester.tap(_control('save'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _enter(WidgetTester tester, String field, String value) async {
+  final control = _control(field);
+  await tester.ensureVisible(control);
+  await tester.enterText(control, value);
+}
+
+void main() {
+  testWidgets('停用代理时可保存空地址和端口', (tester) async {
+    final recorder = _ProxySettingsRecorder();
+    await _open(tester, recorder);
+    await _save(tester);
+
+    final saved = recorder.saved.single;
+    expect(saved.enabled, isFalse);
+    expect(saved.host, isEmpty);
+    expect(saved.port, 0);
+    expect(find.text('代理设置已保存。'), findsOneWidget);
+  });
+
+  testWidgets('启用代理时核对地址、端口与 HTTP 用户名', (tester) async {
+    final recorder = _ProxySettingsRecorder();
+    await _open(tester, recorder);
+    await tester.tap(_control('enabled'));
+    await tester.pumpAndSettle();
+    await _enter(tester, 'port', '65536');
+    await _enter(tester, 'username', 'invalid:name');
+    await _save(tester);
+
+    expect(recorder.saved, isEmpty);
+    expect(find.text('请输入主机名或 IP 地址。'), findsOneWidget);
+    expect(find.text('请输入 1 到 65535 之间的端口。'), findsOneWidget);
+    expect(find.text('HTTP 或 HTTPS 用户名不能包含英文冒号。'), findsOneWidget);
+  });
+
+  testWidgets('SOCKS5 认证需要两项凭据，保存时保留实际选中的设备', (tester) async {
+    final recorder = _ProxySettingsRecorder(
+      initial: const ProxySettings(
+        enabled: true,
+        kind: ProxyKind.socks5,
+        host: 'proxy.example',
+        port: 1080,
+        username: 'auth-user',
+      ),
+    );
+    final device = RemoteDevice(
+      id: 'laptop',
+      baseUrl: 'https://example.invalid/p/laptop-room',
+      roomId: 'laptop-room',
+      label: '笔记本',
+      createdAt: DateTime(2026),
+    );
+    await _open(tester, recorder, devices: [device]);
+    await _save(tester);
+    expect(recorder.saved, isEmpty);
+    expect(find.text('填写 SOCKS5 用户名时需同时填写密码。'), findsOneWidget);
+
+    final input = tester.widget<TextField>(
+      find.descendant(
+        of: _control('password'),
+        matching: find.byType(TextField),
+      ),
+    );
+    expect(input.obscureText, isTrue);
+
+    await _enter(tester, 'password', ' password with spaces ');
+    final selection = _control('device-laptop');
+    await tester.ensureVisible(selection);
+    await tester.tap(selection);
+    await tester.pumpAndSettle();
+    await _save(tester);
+
+    final saved = recorder.saved.single;
+    expect(saved.kind, ProxyKind.socks5);
+    expect(saved.host, 'proxy.example');
+    expect(saved.port, 1080);
+    expect(saved.username, 'auth-user');
+    expect(saved.password, ' password with spaces ');
+    expect(saved.deviceIds, {'laptop'});
+  });
+}
