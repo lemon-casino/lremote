@@ -271,7 +271,7 @@ jobs:
           if [ -z "$OHOS_KEYSTORE_BASE64" ] || [ -z "$OHOS_CERT_BASE64" ] || \
              [ -z "$OHOS_PROFILE_BASE64" ] || [ -z "$OHOS_KEYSTORE_PASSWORD" ]; then
             echo "::warning::鸿蒙签名 secrets 未配齐，产出未签名 .app（真机不可装）"
-            cp "$UNSIGNED" "$OUT_DIR/ZRemoteX-ohos-unsigned.app"
+            cp "$UNSIGNED" "$OUT_DIR/LCode-ohos-unsigned.app"
             exit 0
           fi
           mkdir -p "$RUNNER_TEMP/ohos-sign"
@@ -287,18 +287,18 @@ jobs:
             -inForm zip -signAlg SHA256withECDSA \
             -keystoreFile "$RUNNER_TEMP/ohos-sign/app.p12" \
             -keystorePwd "$OHOS_KEYSTORE_PASSWORD" \
-            -outFile "$OUT_DIR/ZRemoteX-ohos-signed.app" \
+            -outFile "$OUT_DIR/LCode-ohos-signed.app" \
             -compatibleVersion 8 -signCode 1
           # 验签；失败即红（不放带病包出去）
           java -jar "$SIGN_TOOL" verify-app \
-            -inFile "$OUT_DIR/ZRemoteX-ohos-signed.app" \
+            -inFile "$OUT_DIR/LCode-ohos-signed.app" \
             -outCertChain "$RUNNER_TEMP/ohos-sign/vc.cer" \
             -outProfile "$RUNNER_TEMP/ohos-sign/vp.p7b"
 
       - uses: actions/upload-artifact@v4
         with:
           name: zremote-ohos-app
-          path: build/ohos/**/ZRemoteX-ohos-*.app
+          path: build/ohos/**/LCode-ohos-*.app
           if-no-files-found: error
 
   # 统一建 Release：等 verify + apk + hap 全绿再建（2026-11-17 起 ipa 解耦——
@@ -329,25 +329,25 @@ jobs:
           path: artifacts/ohos
 
       # 资产文件名带「应用名 + 版本 + 平台」：`app-release.apk` / `zremote-ios-unsigned.ipa`
-      # 看不出是 ZRemoteX（上游同名），装机/分享时无法辨认（用户反馈）。
-      - name: Rename assets（ZRemoteX + 版本 + 平台）
+      # 看不出是 LCode（上游同名），装机/分享时无法辨认（用户反馈）。
+      - name: Rename assets（LCode + 版本 + 平台）
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          cp artifacts/apk/app-release.apk "artifacts/apk/ZRemoteX-v${VERSION}-android.apk"
+          cp artifacts/apk/app-release.apk "artifacts/apk/LCode-v${VERSION}-android.apk"
           # iOS 资产可选（ipa job 因 macOS 容量取消时不存在）。
           IPA=$(find artifacts/ipa -name 'zremote-ios-unsigned.ipa' 2>/dev/null | head -1)
           if [ -n "$IPA" ]; then
-            cp "$IPA" "artifacts/ipa/ZRemoteX-v${VERSION}-ios-unsigned.ipa"
+            cp "$IPA" "artifacts/ipa/LCode-v${VERSION}-ios-unsigned.ipa"
           else
             echo "::warning::本次无 iOS 资产（ipa job 未成功），Release 仅含 Android/鸿蒙"
           fi
-          # 签名成功为 ZRemoteX-ohos-signed.app；secrets 缺失时为 ...unsigned.app。
+          # 签名成功为 LCode-ohos-signed.app；secrets 缺失时为 ...unsigned.app。
           # artifact 保留 build/ohos/** 目录层级，用 find 定位。
-          OHOS_APP=$(find artifacts/ohos -name 'ZRemoteX-ohos-*.app' | head -1)
+          OHOS_APP=$(find artifacts/ohos -name 'LCode-ohos-*.app' | head -1)
           [ -n "$OHOS_APP" ] || { echo "::error::未找到鸿蒙 .app 产物"; exit 1; }
           # GitHub Release 资产不允许 .app 扩展名（Validation Failed），用 .hap
           # （内容同为 zip 格式包，与 v2.1.1 及历史发行一致）。
-          cp "$OHOS_APP" "artifacts/ohos/ZRemoteX-v${VERSION}-ohos.hap"
+          cp "$OHOS_APP" "artifacts/ohos/LCode-v${VERSION}-ohos.hap"
           # ipa 目录在 iOS 构建取消时不存在，ls 容忍缺失。
           ls -la artifacts/apk artifacts/ohos
           [ -d artifacts/ipa ] && ls -la artifacts/ipa || true
@@ -360,18 +360,18 @@ jobs:
           body: |
             三个平台的安装包（文件名带应用名 + 版本 + 平台）：
 
-            > **Android 包（`ZRemoteX-v<版本>-android.apk`）**：使用仓库配置的发布密钥签名，可直接安装；
+            > **Android 包（`LCode-v<版本>-android.apk`）**：使用仓库配置的发布密钥签名，可直接安装；
             > 若仓库未配置 `KEYSTORE_BASE64`，则回退 debug 签名，可能无法覆盖本机已安装的正式签名版。
             >
-            > **iOS 包（`ZRemoteX-v<版本>-ios-unsigned.ipa`，若存在）为未签名包，无法直接安装。**
+            > **iOS 包（`LCode-v<版本>-ios-unsigned.ipa`，若存在）为未签名包，无法直接安装。**
             > 请使用 [AltStore](https://altstore.io) / [Sideloadly](https://sideloadly.io) / TrollStore 等工具，
             > 用自己的 Apple ID 签名后侧载（免费账号 7 天需重新签名）。
             > 若本次 Release 无 iOS 资产，是 macOS 运行器容量不足导致 iOS 构建取消（非代码问题），后续发行会补上。
             >
-            > **鸿蒙包（`ZRemoteX-v<版本>-ohos.hap`）**：华为应用包，双 ABI（arm64 真机 + x86_64 模拟器）合体，使用发布证书 + 发布 Profile 签名。
+            > **鸿蒙包（`LCode-v<版本>-ohos.hap`）**：华为应用包，双 ABI（arm64 真机 + x86_64 模拟器）合体，使用发布证书 + 发布 Profile 签名。
             > 用于 AGC 上架 / 内测分发；普通用户需通过应用市场/内测链接安装（鸿蒙 NEXT 不支持随意侧载）。若 secrets 未配齐则为未签名包，真机不可装。
           # 用 glob 而非变量：action 的 `with:` 输入不做 env 展开（只有 `run:` 里才展开）。
           files: |
-            artifacts/apk/ZRemoteX-v*-android.apk
-            artifacts/ipa/ZRemoteX-v*-ios-unsigned.ipa
-            artifacts/ohos/ZRemoteX-v*-ohos.hap
+            artifacts/apk/LCode-v*-android.apk
+            artifacts/ipa/LCode-v*-ios-unsigned.ipa
+            artifacts/ohos/LCode-v*-ohos.hap
