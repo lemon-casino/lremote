@@ -513,6 +513,8 @@
   "proxySettingsUsernameRequired": "填写密码时需同时填写用户名。",
   "proxySettingsUsernameColon": "HTTP 或 HTTPS 用户名不能包含英文冒号。",
   "proxySettingsPassword": "密码（可选）",
+  "proxySettingsPasswordShow": "显示密码",
+  "proxySettingsPasswordHide": "隐藏密码",
   "proxySettingsPasswordRequired": "填写 SOCKS5 用户名时需同时填写密码。",
   "proxySettingsAuthTooLong": "SOCKS5 用户名和密码各最多 255 个 UTF-8 字节。",
   "proxySettingsDevices": "使用代理的设备",
@@ -522,6 +524,22 @@
   "proxySettingsSaved": "代理设置已保存。",
   "proxySettingsSaveFailed": "保存代理设置失败，请重试。",
   "proxySettingsLoadFailed": "无法读取代理设置。",
+  "proxySettingsConnectivityTest": "测试连通性",
+  "proxySettingsConnectivityTesting": "正在测试连通性…",
+  "proxySettingsConnectivitySelectDevice": "请选择至少一台要测试的设备。",
+  "proxySettingsConnectivityResults": "Worker HTTPS 连通性",
+  "proxySettingsConnectivityReachable": "HTTPS 可达",
+  "proxySettingsConnectivityHttp": "HTTP {code}",
+  "@proxySettingsConnectivityHttp": {
+    "description": "Worker HTTP status code when the connectivity check receives an error response",
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "proxySettingsConnectivityTimeout": "连接超时",
+  "proxySettingsConnectivityFailed": "连接失败",
   "proxySettingsRouteFailed": "此设备无法使用已配置的代理连接。请检查代理设置后重试。",
   "@settingsSectionDevices": {
     "description": "Device library and device preferences section in app settings"

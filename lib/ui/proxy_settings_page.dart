@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/app_localizations.dart';
+import '../models/device.dart';
 import '../models/device_label.dart';
+import '../services/proxy_connectivity.dart';
 import '../state/proxy_settings.dart';
 import '../state/session_pool.dart';
 import '../theme.dart';
@@ -69,6 +71,10 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
   late final _password = TextEditingController(text: widget.initial.password);
   late final _deviceIds = widget.initial.deviceIds.toSet();
   bool _saving = false;
+  bool _testing = false;
+  bool _showPassword = false;
+
+  bool get _busy => _saving || _testing;
 
   @override
   void dispose() {
@@ -79,18 +85,20 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
     super.dispose();
   }
 
+  ProxySettings _readForm() => ProxySettings(
+    enabled: _enabled,
+    kind: _kind,
+    host: _host.text.trim(),
+    port: int.tryParse(_port.text.trim(), radix: 10) ?? 0,
+    username: _username.text,
+    password: _password.text,
+    deviceIds: Set.unmodifiable(_deviceIds),
+  );
+
   Future<void> _save() async {
-    if (_saving || !_formKey.currentState!.validate()) return;
+    if (_busy || !_formKey.currentState!.validate()) return;
     final l10n = AppLocalizations.of(context)!;
-    final settings = ProxySettings(
-      enabled: _enabled,
-      kind: _kind,
-      host: _host.text.trim(),
-      port: int.tryParse(_port.text.trim(), radix: 10) ?? 0,
-      username: _username.text,
-      password: _password.text,
-      deviceIds: Set.unmodifiable(_deviceIds),
-    );
+    final settings = _readForm();
     final messenger = ScaffoldMessenger.of(context);
     if (_enabled && !settings.isValid) {
       messenger.showSnackBar(
@@ -115,6 +123,107 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
     }
   }
 
+  Future<void> _testConnectivity() async {
+    if (_busy || !_formKey.currentState!.validate()) return;
+    final l10n = AppLocalizations.of(context)!;
+    final settings = _readForm();
+    final messenger = ScaffoldMessenger.of(context);
+    if (!settings.isValid) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.proxySettingsInvalid)),
+      );
+      return;
+    }
+    final devices = ref
+        .read(deviceListProvider)
+        .where((device) => settings.deviceIds.contains(device.id))
+        .toList();
+    if (devices.isEmpty) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.proxySettingsConnectivitySelectDevice)),
+      );
+      return;
+    }
+
+    final check = ref.read(proxyConnectivityProvider);
+    Future<(RemoteDevice, ProxyConnectivityResult)> probe(
+      RemoteDevice device,
+    ) async {
+      final worker = Uri.tryParse(device.baseUrl)?.removeFragment();
+      try {
+        if (worker != null &&
+            worker.scheme == 'https' &&
+            worker.host.isNotEmpty &&
+            !worker.hasQuery &&
+            !worker.authority.contains('@')) {
+          return (device, await check(settings, worker));
+        }
+      } catch (_) {
+        // Results display a generic failure without proxy or request data.
+      }
+      return (
+        device,
+        (status: ProxyConnectivityStatus.failed, httpStatus: null),
+      );
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() => _testing = true);
+    try {
+      const batchSize = 3;
+      final results = <(RemoteDevice, ProxyConnectivityResult)>[];
+      for (var index = 0; index < devices.length; index += batchSize) {
+        if (!mounted) return;
+        final batch = devices.skip(index).take(batchSize);
+        results.addAll(await Future.wait(batch.map(probe)));
+      }
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.proxySettingsConnectivityResults),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (device, result) in results)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(device.displayName(l10n)),
+                  subtitle: Text(
+                    '${l10n.roomIdShort(device.roomIdSuffix)} · '
+                    '${_connectivityLabel(result, l10n)}',
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(l10n.commonGotIt),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
+  String _connectivityLabel(
+    ProxyConnectivityResult result,
+    AppLocalizations l10n,
+  ) => switch (result) {
+    (status: ProxyConnectivityStatus.reachable, httpStatus: _) =>
+      l10n.proxySettingsConnectivityReachable,
+    (status: ProxyConnectivityStatus.httpError, httpStatus: final int code) =>
+      l10n.proxySettingsConnectivityHttp(code),
+    (status: ProxyConnectivityStatus.timedOut, httpStatus: _) =>
+      l10n.proxySettingsConnectivityTimeout,
+    _ => l10n.proxySettingsConnectivityFailed,
+  };
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -135,7 +244,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(l10n.proxySettingsEnabled),
                     value: _enabled,
-                    onChanged: _saving
+                    onChanged: _busy
                         ? null
                         : (value) {
                             setState(() => _enabled = value);
@@ -163,7 +272,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                         child: Text('SOCKS5'),
                       ),
                     ],
-                    onChanged: _saving
+                    onChanged: _busy
                         ? null
                         : (value) {
                             if (value != null) _kind = value;
@@ -173,7 +282,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                   TextFormField(
                     key: const Key('proxy-settings-host'),
                     controller: _host,
-                    enabled: !_saving,
+                    enabled: !_busy,
                     autocorrect: false,
                     keyboardType: TextInputType.url,
                     textInputAction: TextInputAction.next,
@@ -189,7 +298,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                   TextFormField(
                     key: const Key('proxy-settings-port'),
                     controller: _port,
-                    enabled: !_saving,
+                    enabled: !_busy,
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
@@ -207,7 +316,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                   TextFormField(
                     key: const Key('proxy-settings-username'),
                     controller: _username,
-                    enabled: !_saving,
+                    enabled: !_busy,
                     autocorrect: false,
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
@@ -233,12 +342,28 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                   TextFormField(
                     key: const Key('proxy-settings-password'),
                     controller: _password,
-                    enabled: !_saving,
-                    obscureText: true,
+                    enabled: !_busy,
+                    obscureText: !_showPassword,
                     autocorrect: false,
                     enableSuggestions: false,
                     decoration: InputDecoration(
                       labelText: l10n.proxySettingsPassword,
+                      suffixIcon: IconButton(
+                        key: const Key('proxy-settings-password-visibility'),
+                        icon: Icon(
+                          _showPassword
+                              ? Icons.visibility_off
+                              : Icons.visibility,
+                        ),
+                        tooltip: _showPassword
+                            ? l10n.proxySettingsPasswordHide
+                            : l10n.proxySettingsPasswordShow,
+                        onPressed: _busy
+                            ? null
+                            : () => setState(
+                                () => _showPassword = !_showPassword,
+                              ),
+                      ),
                     ),
                     validator: (value) {
                       if (!_enabled || _kind != ProxyKind.socks5) return null;
@@ -269,7 +394,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                         title: Text(device.displayName(l10n)),
                         subtitle: Text(l10n.roomIdShort(device.roomIdSuffix)),
                         value: _deviceIds.contains(device.id),
-                        onChanged: _saving
+                        onChanged: _busy
                             ? null
                             : (checked) => setState(() {
                                 if (checked == true) {
@@ -286,10 +411,26 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: FilledButton(
-            key: const Key('proxy-settings-save'),
-            onPressed: _saving ? null : _save,
-            child: Text(_saving ? l10n.proxySettingsSaving : l10n.commonSave),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OutlinedButton(
+                key: const Key('proxy-settings-test'),
+                onPressed: _busy ? null : _testConnectivity,
+                child: Text(
+                  _testing
+                      ? l10n.proxySettingsConnectivityTesting
+                      : l10n.proxySettingsConnectivityTest,
+                ),
+              ),
+              FilledButton(
+                key: const Key('proxy-settings-save'),
+                onPressed: _busy ? null : _save,
+                child: Text(
+                  _saving ? l10n.proxySettingsSaving : l10n.commonSave,
+                ),
+              ),
+            ],
           ),
         ),
       ],

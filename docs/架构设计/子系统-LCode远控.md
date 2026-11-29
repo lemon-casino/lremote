@@ -22,6 +22,7 @@ LLink 嵌入远控 Worker 提供的 Web 工作区。Flutter 管理设备列表�
 - 「应用设置 → 设备 → 代理设置」保存一组 HTTP、HTTPS 或 SOCKS5 代理，可勾选应用到多个设备库条目。配置和可选认证信息存入本机安全存储。HTTP(S) 使用 Basic 代理认证，SOCKS5 支持 RFC 1929 用户名和密码认证。HTTPS 代理验证代理服务器证书，Worker 的 TLS 仍由 WebView 校验。
 - 代理启用且存在已勾选设备时，App 只打开当前选中的会话。切换时先卸载前一个 WebView，再应用或清除代理，完成后打开当前页面。未勾选的设备使用默认 WebView 网络。代理不可用时，已勾选设备的请求保持失败，不经直连重试。
 - 选中设备通过本机回环 CONNECT 中转访问其 Worker。同一个 Worker 来源上的 HTTPS 页面与 WSS 走同一通道。中转仅接受当前 Worker 的主机和端口。代理规则应用于 Android 支持 `PROXY_OVERRIDE` 的 WebView、iOS 17 及以上和鸿蒙 API 15 及以上。
+- 「测试连通性」使用表单当前的参数，经相同的 CONNECT 中转向勾选设备的 Worker 请求房间页面。请求使用 HTTPS 和稳定房间地址，无需配对凭据。测试按设备显示 HTTPS 请求结果，设备在线状态仍以 `bridge.open` 为准。代理密码默认隐藏，可在编辑时点击密码框的眼睛图标查看。
 
 ## 连接状态与功能工具箱
 

@@ -226,6 +226,8 @@
   "proxySettingsUsernameRequired": "Enter a username to use this password.",
   "proxySettingsUsernameColon": "Remove the colon from the HTTP or HTTPS username.",
   "proxySettingsPassword": "Password (optional)",
+  "proxySettingsPasswordShow": "Show password",
+  "proxySettingsPasswordHide": "Hide password",
   "proxySettingsPasswordRequired": "Enter a password for this SOCKS5 username.",
   "proxySettingsAuthTooLong": "SOCKS5 usernames and passwords allow up to 255 UTF-8 bytes each.",
   "proxySettingsDevices": "Devices using the proxy",
@@ -235,6 +237,22 @@
   "proxySettingsSaved": "Proxy settings saved.",
   "proxySettingsSaveFailed": "Could not save proxy settings. Try again.",
   "proxySettingsLoadFailed": "Could not load proxy settings.",
+  "proxySettingsConnectivityTest": "Test connectivity",
+  "proxySettingsConnectivityTesting": "Testing connectivity…",
+  "proxySettingsConnectivitySelectDevice": "Select at least one device to test.",
+  "proxySettingsConnectivityResults": "Worker HTTPS reachability",
+  "proxySettingsConnectivityReachable": "HTTPS reachable",
+  "proxySettingsConnectivityHttp": "HTTP {code}",
+  "@proxySettingsConnectivityHttp": {
+    "description": "Worker HTTP status code when the connectivity check receives an error response",
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "proxySettingsConnectivityTimeout": "Timed out",
+  "proxySettingsConnectivityFailed": "Connection failed",
   "proxySettingsRouteFailed": "This device could not connect through the configured proxy. Check the proxy settings and retry.",
   "@settingsSectionDevices": {
     "description": "Device library and device preferences section in app settings"

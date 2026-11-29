@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zremote/l10n/app_localizations.dart';
 import 'package:zremote/models/device.dart';
+import 'package:zremote/services/proxy_connectivity.dart';
 import 'package:zremote/state/proxy_settings.dart';
 import 'package:zremote/state/session_pool.dart';
 import 'package:zremote/ui/proxy_settings_page.dart';
@@ -36,12 +39,14 @@ Future<void> _open(
   WidgetTester tester,
   _ProxySettingsRecorder recorder, {
   List<RemoteDevice> devices = const [],
+  Future<ProxyConnectivityResult> Function(ProxySettings, Uri)? check,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         proxySettingsProvider.overrideWith(() => recorder),
         deviceListProvider.overrideWith(() => _DeviceList(devices)),
+        if (check != null) proxyConnectivityProvider.overrideWithValue(check),
       ],
       child: MaterialApp(
         locale: const Locale('zh'),
@@ -68,6 +73,107 @@ Future<void> _enter(WidgetTester tester, String field, String value) async {
 }
 
 void main() {
+  testWidgets('连通性测试使用未保存的配置并分别检查选中的房间', (tester) async {
+    final recorder = _ProxySettingsRecorder();
+    RemoteDevice device(String id, String label) => RemoteDevice(
+      id: id,
+      baseUrl: 'https://example.invalid/p/room-$id',
+      roomId: 'room-$id',
+      capability: 'test-invitation',
+      label: label,
+      createdAt: DateTime(2026),
+    );
+    final requests = <(ProxySettings, Uri)>[];
+    final first = Completer<ProxyConnectivityResult>();
+    final second = Completer<ProxyConnectivityResult>();
+    await _open(
+      tester,
+      recorder,
+      devices: [
+        device('first', '笔记本'),
+        device('second', '工作机'),
+        device('third', '未选设备'),
+      ],
+      check: (draft, worker) {
+        requests.add((draft, worker));
+        return worker.path.endsWith('first') ? first.future : second.future;
+      },
+    );
+    await _enter(tester, 'host', 'edited-proxy.example');
+    await _enter(tester, 'port', '3128');
+    for (final id in ['first', 'second']) {
+      final checkbox = _control('device-$id');
+      await tester.ensureVisible(checkbox);
+      await tester.tap(checkbox);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(_control('test'));
+    await tester.pump();
+
+    expect(requests.map((request) => request.$2.path), [
+      '/p/room-first',
+      '/p/room-second',
+    ]);
+    for (final (draft, worker) in requests) {
+      expect(draft.host, 'edited-proxy.example');
+      expect(draft.port, 3128);
+      expect(draft.enabled, isFalse);
+      expect(worker.hasFragment, isFalse);
+    }
+    expect(tester.widget<FilledButton>(_control('save')).onPressed, isNull);
+    expect(find.text('正在测试连通性…'), findsOneWidget);
+    expect(recorder.saved, isEmpty);
+
+    first.complete((
+      status: ProxyConnectivityStatus.reachable,
+      httpStatus: 200,
+    ));
+    second.complete((
+      status: ProxyConnectivityStatus.httpError,
+      httpStatus: 403,
+    ));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(find.text('Worker HTTPS 连通性'), findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('笔记本')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('工作机')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('未选设备')),
+      findsNothing,
+    );
+    expect(find.textContaining('HTTPS 可达'), findsOneWidget);
+    expect(find.textContaining('HTTP 403'), findsOneWidget);
+    expect(find.textContaining('test-invitation'), findsNothing);
+    expect(recorder.saved, isEmpty);
+  });
+
+  testWidgets('未选择设备时提示选择并且不测试或保存', (tester) async {
+    final recorder = _ProxySettingsRecorder(
+      initial: const ProxySettings(host: 'proxy.example', port: 3128),
+    );
+    var requests = 0;
+    await _open(
+      tester,
+      recorder,
+      check: (_, _) async {
+        requests++;
+        return (status: ProxyConnectivityStatus.reachable, httpStatus: 200);
+      },
+    );
+    await tester.tap(_control('test'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('请选择至少一台要测试的设备。'), findsOneWidget);
+    expect(requests, 0);
+    expect(recorder.saved, isEmpty);
+  });
+
   testWidgets('停用代理时可保存空地址和端口', (tester) async {
     final recorder = _ProxySettingsRecorder();
     await _open(tester, recorder);
@@ -117,15 +223,31 @@ void main() {
     expect(recorder.saved, isEmpty);
     expect(find.text('填写 SOCKS5 用户名时需同时填写密码。'), findsOneWidget);
 
-    final input = tester.widget<TextField>(
-      find.descendant(
-        of: _control('password'),
-        matching: find.byType(TextField),
-      ),
+    final password = find.descendant(
+      of: _control('password'),
+      matching: find.byType(TextField),
     );
-    expect(input.obscureText, isTrue);
+    expect(tester.widget<TextField>(password).obscureText, isTrue);
 
     await _enter(tester, 'password', ' password with spaces ');
+    final controller = tester.widget<TextField>(password).controller!;
+    controller.selection = const TextSelection.collapsed(offset: 5);
+    await tester.pump();
+    final edited = controller.value;
+    final toggle = _control('password-visibility');
+    expect(tester.widget<IconButton>(toggle).tooltip, '显示密码');
+
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(tester.widget<TextField>(password).obscureText, isFalse);
+    expect(controller.value, edited);
+    expect(tester.widget<IconButton>(toggle).tooltip, '隐藏密码');
+
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(tester.widget<TextField>(password).obscureText, isTrue);
+    expect(controller.value, edited);
+
     final selection = _control('device-laptop');
     await tester.ensureVisible(selection);
     await tester.tap(selection);
