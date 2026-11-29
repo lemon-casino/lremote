@@ -53,7 +53,7 @@ final class ZTPalette extends ThemeExtension<ZTPalette> {
   final Color textTertiary;
 
   Color statusColor(SessionStatus? status) => switch (status) {
-    SessionStatus.live => live,
+    SessionStatus.ready => live,
     SessionStatus.error => danger,
     SessionStatus.loading || null => warn,
   };

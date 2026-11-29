@@ -9,7 +9,7 @@ import common from '@ohos.app.ability.common';
  * - 冷启动：EntryAbility.onCreate 里的 want.uri 作为 initial 返回；
  * - 热启动：EntryAbility.onNewWant 里的 want.uri 经 invokeMethod('onLink') 推给 Dart；
  * - Dart 侧未就绪时到达的链接先进 pendingLink，initial 调用带出后清空。
- * 白名单过滤（zrsong://import / https://zcode.z.ai/remote*）在 Dart 侧
+ * LCode 配对邀请校验在 Dart 侧
  * extractRemoteLink 做，原生侧只透传原始 uri，与 Android 一致。
  */
 const CHANNEL_NAME = 'zremote/deeplink';

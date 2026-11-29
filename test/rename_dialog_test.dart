@@ -31,12 +31,12 @@ class _FakeKeepAliveNotifier extends KeepAliveEnabledNotifier {
 }
 
 RemoteDevice _device(String sid) => RemoteDevice(
-      id: 'id-$sid',
-      baseUrl: 'https://zcode.z.ai/remote/v4',
-      params: {'sid': sid, 'hash': 'h'},
-      label: '设备$sid',
-      createdAt: DateTime(2026, 1, 1),
-    );
+  id: 'id-$sid',
+  baseUrl: 'https://worker.example/p/room_000',
+  roomId: 'room_000',
+  label: '设备$sid',
+  createdAt: DateTime(2026, 1, 1),
+);
 
 Future<void> _pumpManage(WidgetTester tester, List<RemoteDevice> devices) {
   return tester.pumpWidget(

@@ -101,7 +101,11 @@ export struct OhosWebView {
         REFRESH_INDICATOR_SIZE_LARGE : REFRESH_INDICATOR_SIZE_DEFAULT;
     }
   }
-  private onEventHubUpdateStartScripts = (scripts: Array<ScriptItem>): void => {
+  private onEventHubUpdateStartScripts = (viewId: string, scripts: Array<ScriptItem>): void => {
+    // The ability event hub is shared. Each WebView owns its document-start scripts.
+    if (this.inAppWebView?.id !== viewId) {
+      return;
+    }
     this.startScripts = scripts;
     this.updateWebNodeControllerParams();
   }

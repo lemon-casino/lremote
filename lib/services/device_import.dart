@@ -1,21 +1,20 @@
 import '../models/device.dart';
 
-RemoteDevice? findDuplicateBySid(
+RemoteDevice? findDuplicateRoom(
   List<RemoteDevice> existing,
   RemoteDevice candidate,
 ) {
-  if (candidate.sid.isEmpty) return null;
-  for (final d in existing) {
-    if (d.sid == candidate.sid) return d;
+  for (final device in existing) {
+    if (device.baseUrl == candidate.baseUrl) return device;
   }
   return null;
 }
 
-RemoteDevice? findDuplicateBySidExcept(
+RemoteDevice? findDuplicateRoomExcept(
   List<RemoteDevice> existing,
   RemoteDevice candidate,
   String selfId,
-) => findDuplicateBySid(
-  [for (final d in existing) if (d.id != selfId) d],
-  candidate,
-);
+) => findDuplicateRoom([
+  for (final device in existing)
+    if (device.id != selfId) device,
+], candidate);

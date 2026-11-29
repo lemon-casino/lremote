@@ -17,23 +17,20 @@ class _StubDevices extends DeviceListNotifier {
 
 RemoteDevice _device(String id) => RemoteDevice(
   id: id,
-  baseUrl: 'https://example.invalid',
-  params: const {},
+  baseUrl: 'https://example.invalid/p/room-id-$id',
+  roomId: 'room-id-$id',
   label: 'lab-$id',
   createdAt: DateTime(2026),
 );
 
-ProviderContainer _container(List<RemoteDevice> devices) =>
-    ProviderContainer(
-      overrides: [deviceListProvider.overrideWith(() => _StubDevices(devices))],
-    )..read(deviceListProvider);
+ProviderContainer _container(List<RemoteDevice> devices) => ProviderContainer(
+  overrides: [deviceListProvider.overrideWith(() => _StubDevices(devices))],
+)..read(deviceListProvider);
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
-  const channel = MethodChannel(
-    'plugins.it_nomads.com/flutter_secure_storage',
-  );
+  const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
   final backing = <String, String>{};
 
   setUp(() {
@@ -120,10 +117,11 @@ void main() {
       await c.read(deviceListProvider.notifier).reorder(2, 0);
 
       expect(c.read(deviceListProvider).map((d) => d.id), ['c', 'a', 'b']);
-      expect(
-        (await DeviceStore.instance.loadAll()).map((d) => d.id),
-        ['c', 'a', 'b'],
-      );
+      expect((await DeviceStore.instance.loadAll()).map((d) => d.id), [
+        'c',
+        'a',
+        'b',
+      ]);
     });
 
     test('下移：ReorderableListView 的 newIndex 偏移被纠正', () async {
@@ -134,10 +132,11 @@ void main() {
       await c.read(deviceListProvider.notifier).reorder(0, 2);
 
       expect(c.read(deviceListProvider).map((d) => d.id), ['b', 'a', 'c']);
-      expect(
-        (await DeviceStore.instance.loadAll()).map((d) => d.id),
-        ['b', 'a', 'c'],
-      );
+      expect((await DeviceStore.instance.loadAll()).map((d) => d.id), [
+        'b',
+        'a',
+        'c',
+      ]);
     });
 
     test('原位不动：reorder(1, 1) 是 no-op', () async {

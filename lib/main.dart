@@ -6,8 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'l10n/app_localizations.dart';
 import 'models/device_label.dart';
 import 'services/biometric.dart';
-import 'services/log_buffer.dart';
-import 'services/startup_guard.dart';
 import 'state/appearance.dart';
 import 'state/locale.dart';
 import 'state/theme_mode.dart';
@@ -18,24 +16,9 @@ import 'ui/app_shell.dart';
 import 'ui/bevel_card.dart';
 import 'ui/showcase_bits.dart';
 
-/// 启动顺序铁律（fix/hos-startup，鸿蒙白屏根因修复）：
-/// runApp 之前禁止 await 任何平台通道调用——HarmonyOS 上 stock 版
-/// shared_preferences / flutter_secure_storage / flutter_local_notifications
-/// 没有 ohos 平台实现，通道调用会永久悬挂，main() 一旦先 await 它们，
-/// runApp 永不执行 → 首屏全白（Android/iOS 不受影响，但顺序本身是脆弱点）。
-/// 首帧只做纯 Dart 侧装配；插件初始化走 [StartupGuard.warmUp] 后台异步，
-/// 完成后由各 Riverpod notifier 的 _load() 刷新状态（state/locale.dart 等
-/// 均支持无 initial 时异步读盘回落，Android/iOS 的启动读盘语义保持生效，
-/// 只是首帧不再被读盘阻塞）。
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // P3-2：诊断日志环形缓冲装配（debugPrint 流捕获 + 原样输出）。
-  LogBuffer.installDebugPrintCapture();
   runApp(const ProviderScope(child: ZRemoteApp()));
-  // 对照实验结论（2026-11-16，ohos-x64 模拟器）：先 runApp 后台异步初始化
-  // 首屏正常渲染（见 fix/hos-startup 提交记录）；原「先 await 读盘再 runApp」
-  // 则白屏且无任何 Dart 异常。
-  StartupGuard.warmUp();
 }
 
 class ZRemoteApp extends ConsumerWidget {
@@ -64,12 +47,13 @@ class ZRemoteApp extends ConsumerWidget {
       builder: (context, child) {
         // P3-3：应用内字号缩放（与系统无障碍系数相乘，14px 基准取样）。
         final media = MediaQuery.maybeOf(context);
-        final systemFactor = (media?.textScaler ?? TextScaler.noScaling)
-            .scale(14) / 14;
+        final systemFactor =
+            (media?.textScaler ?? TextScaler.noScaling).scale(14) / 14;
         final factor = systemFactor * appearance.fontScale.factor;
         return MediaQuery(
-          data: (media ?? const MediaQueryData())
-              .copyWith(textScaler: TextScaler.linear(factor)),
+          data: (media ?? const MediaQueryData()).copyWith(
+            textScaler: TextScaler.linear(factor),
+          ),
           child: BiometricGate(
             // P3-8：自动锁定延时可配（立即/10s/60s/5min）。
             relockAfter: Duration(seconds: relockSeconds),
@@ -154,8 +138,7 @@ class _BiometricGateState extends ConsumerState<BiometricGate>
         return;
       }
       final away = leftAt == null
-          ? widget
-                .relockAfter
+          ? widget.relockAfter
           : DateTime.now().difference(leftAt);
       if (away < widget.relockAfter && _authed) return;
       _relockAndPrompt();
@@ -275,8 +258,7 @@ class _BiometricGateState extends ConsumerState<BiometricGate>
                                                   l10n.lockActionPrimary,
                                                   style: TextStyle(
                                                     fontSize: 15,
-                                                    fontWeight:
-                                                        FontWeight.w600,
+                                                    fontWeight: FontWeight.w600,
                                                     color: context.zt.textHi,
                                                   ),
                                                 ),
@@ -301,8 +283,7 @@ class _BiometricGateState extends ConsumerState<BiometricGate>
                                   ),
                                   const SizedBox(height: 36),
                                   Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.center,
+                                    mainAxisAlignment: MainAxisAlignment.center,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
@@ -421,10 +402,7 @@ class _SenseHaloState extends State<_SenseHalo>
           else
             ScaleTransition(
               scale: Tween<double>(begin: 1.0, end: 1.06).animate(
-                CurvedAnimation(
-                  parent: controller,
-                  curve: Curves.easeInOut,
-                ),
+                CurvedAnimation(parent: controller, curve: Curves.easeInOut),
               ),
               child: ring,
             ),

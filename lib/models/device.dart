@@ -1,55 +1,56 @@
-enum DeviceKind { legacy, v2 }
-
 class RemoteDevice {
   final String id;
   final String baseUrl;
-  final Map<String, String> params;
+  final String roomId;
+  final String? capability;
   final String label;
   final DateTime createdAt;
-  final DeviceKind kind;
+  final bool pinned;
 
-  RemoteDevice({
+  const RemoteDevice({
     required this.id,
     required this.baseUrl,
-    required this.params,
+    required this.roomId,
     required this.label,
     required this.createdAt,
-    this.kind = DeviceKind.legacy,
+    this.capability,
+    this.pinned = false,
   });
 
-  String get sid => params['sid'] ?? '';
-
-  String get sidSuffix => sid.length <= 6 ? sid : sid.substring(sid.length - 6);
+  String get roomIdSuffix =>
+      roomId.length <= 6 ? roomId : roomId.substring(roomId.length - 6);
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'baseUrl': baseUrl,
-    'params': params,
+    'roomId': roomId,
+    if (capability != null) 'capability': capability,
     'label': label,
     'createdAt': createdAt.toIso8601String(),
-    'kind': kind.name,
+    'pinned': pinned,
   };
 
   static RemoteDevice fromJson(Map<String, dynamic> json) => RemoteDevice(
     id: json['id'] as String,
     baseUrl: json['baseUrl'] as String,
-    params: (json['params'] as Map<String, dynamic>).map(
-      (k, v) => MapEntry(k, v as String),
-    ),
+    roomId: json['roomId'] as String,
+    capability: json['capability'] as String?,
     label: json['label'] as String,
     createdAt: DateTime.parse(json['createdAt'] as String),
-    kind: DeviceKind.values.firstWhere(
-      (k) => k.name == (json['kind'] as String? ?? 'legacy'),
-      orElse: () => DeviceKind.legacy,
-    ),
+    pinned: json['pinned'] as bool? ?? false,
   );
 
-  RemoteDevice copyWith({String? label, DeviceKind? kind}) => RemoteDevice(
+  RemoteDevice copyWith({
+    String? label,
+    bool? pinned,
+    bool clearCapability = false,
+  }) => RemoteDevice(
     id: id,
     baseUrl: baseUrl,
-    params: Map.of(params),
+    roomId: roomId,
+    capability: clearCapability ? null : capability,
     label: label ?? this.label,
     createdAt: createdAt,
-    kind: kind ?? this.kind,
+    pinned: pinned ?? this.pinned,
   );
 }

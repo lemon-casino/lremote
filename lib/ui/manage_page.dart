@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,24 +8,17 @@ import '../models/device.dart';
 import '../services/app_settings.dart';
 import '../services/device_import.dart';
 import '../services/keepalive.dart';
-import '../services/notifier.dart' show NotificationGatePolicy, ZrNotifyOverride;
 import '../services/link_builder.dart';
-import '../state/accounts.dart';
 import '../state/app_lifecycle.dart';
 import '../state/behavior.dart';
-import '../state/claim_history.dart';
 import '../state/session_pool.dart';
 import '../state/keepalive.dart';
 import '../state/session_status.dart';
-import '../state/event_feed.dart';
 import '../theme.dart';
 import '../models/device_label.dart';
-import 'account_vault_page.dart';
 import 'bevel_card.dart';
 import 'haptics.dart';
-import 'hw_chip.dart';
 import 'inlaid_well.dart';
-import 'login_web_page.dart';
 import 'section_label.dart';
 import 'sheet_shell.dart';
 import 'showcase_bits.dart';
@@ -71,7 +62,6 @@ class ManagePage extends ConsumerWidget {
                       ),
                     ),
                     const Spacer(),
-                    // 0 设备也保留 +：导入 sheet 内含「登录账号」，空库态不止空态页一个入口。
                     IconButton(
                       tooltip: l10n.importScanLabel,
                       onPressed: () => _showImportSheet(context, ref),
@@ -88,10 +78,8 @@ class ManagePage extends ConsumerWidget {
                 children: [
                   if (devices.isEmpty)
                     _EmptyHint(
-                      onScan: () => _openScanner(context, ref),
+                      onScan: () => _openScanner(context),
                       onPaste: () => _showPasteDialog(context, ref),
-                      onLogin: () => _openLogin(context, ref),
-                      onAccountVault: () => _openAccountVault(context, ref),
                     )
                   else ...[
                     _TelemetryBanner(devices: devices),
@@ -136,10 +124,7 @@ class ManagePage extends ConsumerWidget {
                           ),
                       ],
                     ),
-                    _AddDeviceCard(
-                      onTap: () => _showImportSheet(context, ref),
-                      onLogin: () => _openLogin(context, ref),
-                    ),
+                    _AddDeviceCard(onTap: () => _showImportSheet(context, ref)),
                   ],
                 ],
               ),
@@ -147,19 +132,6 @@ class ManagePage extends ConsumerWidget {
           ],
         ),
       ),
-    );
-  }
-
-  /// 0 设备入口：打开账号库（device: null），可从全局活跃账号导入已注册设备。
-  Future<void> _openAccountVault(BuildContext context, WidgetRef ref) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const AccountVaultPage()),
-    );
-    if (!context.mounted) return;
-    unawaited(
-      ref.read(accountsProvider.notifier).reload().catchError((Object e) {
-        debugPrint('[zr-vault] reload failed: $e');
-      }),
     );
   }
 
@@ -174,9 +146,7 @@ class ManagePage extends ConsumerWidget {
           required String label,
           required String sub,
           required String value,
-          Key? key,
         }) => ListTile(
-          key: key,
           contentPadding: const EdgeInsets.symmetric(horizontal: 20),
           leading: Container(
             width: 36,
@@ -219,22 +189,6 @@ class ManagePage extends ConsumerWidget {
               sub: l10n.importSheetPasteSub,
               value: 'paste',
             ),
-            const Divider(height: 1, indent: 20, endIndent: 20),
-            entry(
-              key: const Key('import-sheet-login'),
-              icon: Icons.login_rounded,
-              label: l10n.loginEntryAccount,
-              sub: l10n.loginEntrySheetSub,
-              value: 'login',
-            ),
-            // 20261117-1230 R2：有设备后也可从账号库添加设备（弹框最后一项）。
-            entry(
-              key: const Key('import-sheet-account-vault'),
-              icon: Icons.account_circle_outlined,
-              label: l10n.acctVaultEntry,
-              sub: l10n.devicesAddFromAccount,
-              value: 'account-vault',
-            ),
           ],
         );
       },
@@ -242,38 +196,18 @@ class ManagePage extends ConsumerWidget {
     if (action == null || !context.mounted) return;
     switch (action) {
       case 'scan':
-        await _openScanner(context, ref);
+        await _openScanner(context);
       case 'paste':
         await _showPasteDialog(context, ref);
-      case 'login':
-        await _openLogin(context, ref);
-      case 'account-vault':
-        await _openAccountVault(context, ref);
     }
   }
 
-  Future<void> _openScanner(BuildContext context, WidgetRef ref) async {
+  Future<void> _openScanner(BuildContext context) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => const ScannerPage(),
       ),
-    );
-  }
-
-  /// 无设备登录：不依赖任何设备，凭据入账号库；落地态在 [LoginWebPage] 内。
-  Future<void> _openLogin(BuildContext context, WidgetRef ref) async {
-    await Navigator.of(context).push<LoginWebOutcome>(
-      MaterialPageRoute<LoginWebOutcome>(
-        fullscreenDialog: true,
-        builder: (_) => const LoginWebPage(),
-      ),
-    );
-    if (!context.mounted) return;
-    unawaited(
-      ref.read(accountsProvider.notifier).reload().catchError((Object e) {
-        debugPrint('[zr-login] accounts reload failed: $e');
-      }),
     );
   }
 
@@ -301,41 +235,64 @@ class ManagePage extends ConsumerWidget {
       }
       return;
     }
-    final devices = ref.read(deviceListProvider);
-    final dup = findDuplicateBySid(devices, device);
-    if (dup != null) {
-      if (context.mounted) {
-        final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.importDuplicate(dup.displayName(l10n)))),
-        );
-        final index = ref.read(deviceListProvider).indexOf(dup);
-        if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
-      }
-      return;
-    }
-    final softLimit = ref.read(behaviorProvider).softLimit;
-    if (devices.length >= softLimit && context.mounted) {
-      final l10n = AppLocalizations.of(context)!;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(l10n.manyDevicesTitle),
-          content: Text(l10n.manyDevicesBody),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(l10n.commonGotIt),
-            ),
-          ],
-        ),
-      );
-    }
-    await ref.read(deviceListProvider.notifier).add(device);
-    ZrHaptics.success();
-    ref.read(activeTabProvider.notifier).set(devices.length);
+    await _addDevice(context, ref, device);
   }
 }
+
+Future<void> _addDevice(
+  BuildContext context,
+  WidgetRef ref,
+  RemoteDevice device,
+) async {
+  final l10n = AppLocalizations.of(context)!;
+  final notifier = ref.read(deviceListProvider.notifier);
+  await notifier.whenLoaded;
+  if (!context.mounted) return;
+  final devices = ref.read(deviceListProvider);
+  final duplicate = findDuplicateRoom(devices, device);
+  final softLimit = ref.read(behaviorProvider).softLimit;
+  if (duplicate == null && devices.length >= softLimit) {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.manyDevicesTitle),
+        content: Text(l10n.manyDevicesBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(l10n.commonGotIt),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+  }
+
+  try {
+    await notifier.add(device);
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.importFailed)));
+    }
+    return;
+  }
+  if (!context.mounted) return;
+  final updated = ref.read(deviceListProvider);
+  final saved = findDuplicateRoom(updated, device);
+  if (saved == null) return;
+  ref.read(activeTabProvider.notifier).set(updated.indexOf(saved));
+  if (duplicate != null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.importDuplicate(saved.displayName(l10n)))),
+    );
+  } else {
+    ZrHaptics.success();
+  }
+}
+
+const _maxPairingLinkLength = 512;
 
 class _PasteDialog extends StatefulWidget {
   const _PasteDialog({required this.l10n, this.title, this.actionLabel});
@@ -445,7 +402,10 @@ class _PasteDialogState extends State<_PasteDialog> {
                   ),
                 ),
                 Text(
-                  l10n.pasteCharCount(value.text.characters.length, 256),
+                  l10n.pasteCharCount(
+                    value.text.characters.length,
+                    _maxPairingLinkLength,
+                  ),
                   style: zrMono(fontSize: 10, color: zt.textTertiary),
                 ),
               ],
@@ -457,7 +417,7 @@ class _PasteDialogState extends State<_PasteDialog> {
             builder: (context, value, _) => TextField(
               controller: _controller,
               maxLines: 3,
-              maxLength: 256,
+              maxLength: _maxPairingLinkLength,
               autofocus: true,
               style: zrMono(fontSize: 13, weight: FontWeight.w400),
               decoration: InputDecoration(
@@ -468,8 +428,11 @@ class _PasteDialogState extends State<_PasteDialog> {
                     : IconButton(
                         visualDensity: VisualDensity.compact,
                         onPressed: _controller.clear,
-                        icon: Icon(Icons.close_rounded,
-                            size: 16, color: zt.textTertiary),
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 16,
+                          color: zt.textTertiary,
+                        ),
                       ),
               ),
             ),
@@ -499,11 +462,7 @@ class _PasteDialogState extends State<_PasteDialog> {
               if (parsed == null) return const SizedBox(height: 8);
               return Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: ZrInterpreterBar(
-                  text: parsed.kind == DeviceKind.v2
-                      ? l10n.v2LoginHint
-                      : l10n.pasteValidFormat,
-                ),
+                child: ZrInterpreterBar(text: l10n.pasteValidFormat),
               );
             },
           ),
@@ -545,7 +504,7 @@ Future<void> _applyReplaceLink(
   RemoteDevice parsed,
 ) async {
   final l10n = AppLocalizations.of(context)!;
-  final dup = findDuplicateBySidExcept(
+  final dup = findDuplicateRoomExcept(
     ref.read(deviceListProvider),
     parsed,
     target.id,
@@ -556,7 +515,16 @@ Future<void> _applyReplaceLink(
     );
     return;
   }
-  await ref.read(deviceListProvider.notifier).replaceLink(target.id, parsed);
+  try {
+    await ref.read(deviceListProvider.notifier).replaceLink(target.id, parsed);
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(l10n.importFailed)));
+    }
+    return;
+  }
   if (!context.mounted) return;
   ScaffoldMessenger.of(
     context,
@@ -588,9 +556,7 @@ class _RoundCloseButton extends StatelessWidget {
               ? Colors.white.withValues(alpha: 0.05)
               : zt.surfaceHover,
           border: Border.all(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : zt.hairline,
+            color: isDark ? Colors.white.withValues(alpha: 0.08) : zt.hairline,
             width: 0.8,
           ),
         ),
@@ -785,10 +751,9 @@ class _RenameSheetState extends State<_RenameSheet> {
                   child: TactileButton(
                     variant: TactileVariant.primary,
                     label: l10n.renameSave,
-                    onPressed:
-                        value.text.trim().isEmpty
-                            ? null
-                            : () => Navigator.pop(context, _controller.text),
+                    onPressed: value.text.trim().isEmpty
+                        ? null
+                        : () => Navigator.pop(context, _controller.text),
                   ),
                 ),
               ],
@@ -822,17 +787,10 @@ IconData _devicePlatformIcon(String displayName) {
 }
 
 class _EmptyHint extends StatelessWidget {
-  const _EmptyHint({
-    required this.onScan,
-    required this.onPaste,
-    required this.onLogin,
-    required this.onAccountVault,
-  });
+  const _EmptyHint({required this.onScan, required this.onPaste});
 
   final VoidCallback onScan;
   final VoidCallback onPaste;
-  final VoidCallback onLogin;
-  final VoidCallback onAccountVault;
 
   @override
   Widget build(BuildContext context) {
@@ -872,9 +830,9 @@ class _EmptyHint extends StatelessWidget {
           radius: 16,
           margin: const EdgeInsets.only(bottom: 16),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
-          ),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const SettingsPage())),
           child: Row(
             children: [
               Container(
@@ -903,63 +861,6 @@ class _EmptyHint extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       l10n.settingsEntrySubtitle,
-                      style: TextStyle(fontSize: 11, color: zt.textLo),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, size: 20, color: zt.textLo),
-            ],
-          ),
-        ),
-        SizedBox(
-          width: double.infinity,
-          child: TactileButton(
-            key: const Key('empty-login-account'),
-            variant: TactileVariant.primary,
-            label: l10n.loginEntryAccount,
-            icon: const Icon(Icons.login_rounded, size: 15),
-            onPressed: onLogin,
-          ),
-        ),
-        const SizedBox(height: 10),
-        BevelCard(
-          radius: 16,
-          margin: const EdgeInsets.only(bottom: 16),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          onTap: onAccountVault,
-          child: Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: zt.accentSubtle,
-                  border: Border.all(color: zt.accentBorder, width: 0.8),
-                ),
-                child: Icon(
-                  Icons.account_circle_outlined,
-                  size: 16,
-                  color: zt.accent,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.acctVaultEntry,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: zt.textHi,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      l10n.devicesAddFromAccount,
                       style: TextStyle(fontSize: 11, color: zt.textLo),
                     ),
                   ],
@@ -1026,17 +927,10 @@ class _TopologyFigure extends StatelessWidget {
                 width: 0.8,
               ),
             ),
-            child: Icon(
-              icon,
-              size: 22,
-              color: accent ? zt.accent : zt.textLo,
-            ),
+            child: Icon(icon, size: 22, color: accent ? zt.accent : zt.textLo),
           ),
           const SizedBox(height: 6),
-          Text(
-            label,
-            style: TextStyle(fontSize: 10.5, color: zt.textLo),
-          ),
+          Text(label, style: TextStyle(fontSize: 10.5, color: zt.textLo)),
         ],
       );
     }
@@ -1044,7 +938,7 @@ class _TopologyFigure extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        node(Icons.desktop_windows, 'ZCode', accent: false),
+        node(Icons.desktop_windows, 'LCode', accent: false),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Column(
@@ -1052,7 +946,9 @@ class _TopologyFigure extends StatelessWidget {
             children: [
               CustomPaint(
                 size: const Size(64, 12),
-                painter: ZrDashedLinePainter(color: zt.accent.withValues(alpha: 0.55)),
+                painter: ZrDashedLinePainter(
+                  color: zt.accent.withValues(alpha: 0.55),
+                ),
               ),
               const SizedBox(height: 4),
               Container(
@@ -1072,7 +968,9 @@ class _TopologyFigure extends StatelessWidget {
               ),
               CustomPaint(
                 size: const Size(64, 12),
-                painter: ZrDashedLinePainter(color: zt.accent.withValues(alpha: 0.55)),
+                painter: ZrDashedLinePainter(
+                  color: zt.accent.withValues(alpha: 0.55),
+                ),
               ),
             ],
           ),
@@ -1092,32 +990,17 @@ class _TelemetryBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final statuses = ref.watch(sessionStatusProvider);
-    final feeds = ref.watch(eventFeedProvider);
-    final online = devices
-        .where((d) => statuses[d.id] == SessionStatus.live)
+    final ready = devices
+        .where((device) => statuses[device.id] == SessionStatus.ready)
         .length;
-    final unread = [
-      for (final d in devices) feeds[d.id]?.unread ?? 0,
-    ].fold(0, (a, b) => a + b);
-
-    final onlineValue = (online > 0 && online < devices.length)
-        ? '$online/${devices.length}'
-        : (online == 0 && devices.isNotEmpty ? '0/${devices.length}' : '$online');
     return ZrTelemetryBanner(
       items: [
         ZrTelemetryItem(
           label: l10n.telemetryBound,
-          value: onlineValue,
+          value: '$ready/${devices.length}',
           unit: l10n.telemetryOnlineUnit,
-          unitColor: online > 0 ? context.zt.live : context.zt.textLo,
-          ledColor: online > 0 ? context.zt.live : context.zt.warn,
-        ),
-        ZrTelemetryItem(
-          label: l10n.telemetryUnread,
-          value: '$unread',
-          unit: l10n.telemetryUnreadUnit,
-          unitColor: unread > 0 ? context.zt.accent : context.zt.textLo,
-          ledColor: unread > 0 ? context.zt.warn : null,
+          unitColor: ready > 0 ? context.zt.live : context.zt.textLo,
+          ledColor: ready > 0 ? context.zt.live : context.zt.warn,
         ),
       ],
     );
@@ -1134,7 +1017,6 @@ class _DeviceCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(sessionStatusProvider)[device.id];
-    final feed = ref.watch(eventFeedProvider)[device.id];
     final isActiveTab =
         ref.watch(activeTabProvider) ==
         ref.watch(deviceListProvider).indexOf(device);
@@ -1143,19 +1025,12 @@ class _DeviceCard extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final displayName = device.displayName(l10n);
-    final versionLabel = device.params['app_version'] ?? '';
     final platformIcon = _devicePlatformIcon(displayName);
-    final live = status == SessionStatus.live;
-    final unread = feed?.unread ?? 0;
-    final todayClaimed = ref
-            .watch(claimHistoryProvider)[device.id]
-            ?.todayCount(DateTime.now()) ??
-        0;
-    final pinned =
-        ref.read(deviceListProvider.notifier).isPinned(device);
+    final ready = status == SessionStatus.ready;
+    final pinned = device.pinned;
 
     final (chipColor, chipLabel) = switch (status) {
-      SessionStatus.live => (zt.live, l10n.chipOnline),
+      SessionStatus.ready => (zt.live, l10n.chipOnline),
       SessionStatus.error => (zt.danger, l10n.chipOffline),
       SessionStatus.loading || null => (zt.warn, l10n.statusConnecting),
     };
@@ -1167,283 +1042,276 @@ class _DeviceCard extends ConsumerWidget {
         button: true,
         label: '$displayName · $chipLabel',
         child: BevelCard(
-      radius: 12,
-      accent: isActiveTab || pinned,
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      onTap: () {
-        final index = ref.read(deviceListProvider).indexOf(device);
-        ref.read(activeTabProvider.notifier).set(index);
-      },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          radius: 12,
+          accent: isActiveTab || pinned,
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          onTap: () {
+            final index = ref.read(deviceListProvider).indexOf(device);
+            if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: live
-                      ? (isDark
-                          ? LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                zt.accent.withValues(alpha: 0.16),
-                                zt.accent.withValues(alpha: 0.05),
-                              ],
-                            )
-                          : null)
-                      : null,
-                  color: live
-                      ? (isDark ? null : zt.accentSubtle)
-                      : (isDark ? const Color(0xFF131620) : zt.field),
-                  border: Border.all(
-                    color: live
-                        ? zt.accentBorder.withValues(alpha: isDark ? 0.45 : 0.6)
-                        : (isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : zt.hairline),
-                    width: 0.8,
-                  ),
-                ),
-                child: Icon(
-                  platformIcon,
-                  size: 21,
-                  color: live ? zt.accent : zt.textLo,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                // 20261117-1230 R3：名称独占首行、徽章下移换行，
-                // 不再被同行徽标挤成「…」看不全。
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      displayName,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.3,
-                        color: zt.textHi,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        // 真实版本号（20261117-1230 R3）：读 app_version，
-                        // 无值则不显示（不再用静态「V2 账号」误导）。
-                        if (versionLabel.isNotEmpty)
-                          HwChip(text: 'v$versionLabel'),
-                        ZrStatusChip(
-                          label: chipLabel,
-                          color: chipColor,
-                          withLed: true,
-                        ),
-                        // P4-2 徽章统一：待审批 / 今日已领（未读在下方指标行）。
-                        if (feed?.permPending ?? false)
-                          _ZrBadgeChip(
-                            key: Key('device-badge-perm-${device.id}'),
-                            icon: Icons.approval_rounded,
-                            label: l10n.uxBadgePermPending,
-                            color: zt.danger,
-                          ),
-                        if (todayClaimed > 0)
-                          _ZrBadgeChip(
-                            key: Key('device-badge-claim-${device.id}'),
-                            icon: Icons.card_giftcard_rounded,
-                            label: l10n.claimHistTodayCount(todayClaimed),
-                            color: zt.accent,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
               Row(
-                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  PopupMenuButton<String>(
-                    padding: EdgeInsets.zero,
-                    splashRadius: 16,
-                    tooltip: '',
-                    color: isDark ? const Color(0xFF1B1E26) : zt.surfaceHi,
-                    elevation: 12,
-                    shadowColor: Colors.black.withValues(alpha: 0.6),
-                    surfaceTintColor: Colors.transparent,
-                    icon: SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Center(
-                        child: Icon(
-                          Icons.more_horiz,
-                          size: 18,
-                          color: isDark ? Colors.white54 : zt.textLo,
-                        ),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      gradient: ready
+                          ? (isDark
+                                ? LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      zt.accent.withValues(alpha: 0.16),
+                                      zt.accent.withValues(alpha: 0.05),
+                                    ],
+                                  )
+                                : null)
+                          : null,
+                      color: ready
+                          ? (isDark ? null : zt.accentSubtle)
+                          : (isDark ? const Color(0xFF131620) : zt.field),
+                      border: Border.all(
+                        color: ready
+                            ? zt.accentBorder.withValues(
+                                alpha: isDark ? 0.45 : 0.6,
+                              )
+                            : (isDark
+                                  ? Colors.white.withValues(alpha: 0.06)
+                                  : zt.hairline),
+                        width: 0.8,
                       ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      side: BorderSide(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.16)
-                            : zt.hairlineBright,
-                        width: 1.0,
-                      ),
+                    child: Icon(
+                      platformIcon,
+                      size: 21,
+                      color: ready ? zt.accent : zt.textLo,
                     ),
-                    onSelected: (action) async {
-                      switch (action) {
-                        case 'rename':
-                          await _rename(context, ref);
-                        case 'replace':
-                          await _replace(context, ref);
-                        case 'delete':
-                          await _confirmDelete(context, ref);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'rename',
-                        child: Row(
-                          children: [
-                            Icon(Icons.edit_outlined,
-                                size: 17, color: zt.textLo),
-                            const SizedBox(width: 10),
-                            Text(l10n.menuRename),
-                          ],
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    // 20261117-1230 R3：名称独占首行、徽章下移换行，
+                    // 不再被同行徽标挤成「…」看不全。
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          displayName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                            color: zt.textHi,
+                          ),
                         ),
-                      ),
-                      PopupMenuItem(
-                        value: 'replace',
-                        child: Row(
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Icon(Icons.sync_alt,
-                                size: 17, color: zt.textLo),
-                            const SizedBox(width: 10),
-                            Text(l10n.menuReplace),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuDivider(),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(Icons.delete_outline,
-                                size: 17, color: zt.danger),
-                            const SizedBox(width: 10),
+                            ZrStatusChip(
+                              label: chipLabel,
+                              color: chipColor,
+                              withLed: true,
+                            ),
                             Text(
-                              l10n.menuDelete,
-                              style: TextStyle(color: zt.danger),
+                              l10n.roomIdShort(device.roomIdSuffix),
+                              style: TextStyle(fontSize: 11, color: zt.textLo),
                             ),
                           ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PopupMenuButton<String>(
+                        padding: EdgeInsets.zero,
+                        splashRadius: 16,
+                        tooltip: '',
+                        color: isDark ? const Color(0xFF1B1E26) : zt.surfaceHi,
+                        elevation: 12,
+                        shadowColor: Colors.black.withValues(alpha: 0.6),
+                        surfaceTintColor: Colors.transparent,
+                        icon: SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: Center(
+                            child: Icon(
+                              Icons.more_horiz,
+                              size: 18,
+                              color: isDark ? Colors.white54 : zt.textLo,
+                            ),
+                          ),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          side: BorderSide(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.16)
+                                : zt.hairlineBright,
+                            width: 1.0,
+                          ),
+                        ),
+                        onSelected: (action) async {
+                          switch (action) {
+                            case 'rename':
+                              await _rename(context, ref);
+                            case 'replace':
+                              await _replace(context, ref);
+                            case 'delete':
+                              await _confirmDelete(context, ref);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'rename',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.edit_outlined,
+                                  size: 17,
+                                  color: zt.textLo,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(l10n.menuRename),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'replace',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.sync_alt,
+                                  size: 17,
+                                  color: zt.textLo,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(l10n.menuReplace),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.delete_outline,
+                                  size: 17,
+                                  color: zt.danger,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  l10n.menuDelete,
+                                  style: TextStyle(color: zt.danger),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(width: 2),
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {},
+                          child: SizedBox(
+                            width: 32,
+                            height: 32,
+                            child: Center(
+                              child: Icon(
+                                Icons.drag_indicator_rounded,
+                                size: 18,
+                                color: isDark
+                                    ? Colors.white30
+                                    : zt.textTertiary,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(width: 2),
-                  ReorderableDragStartListener(
-                    index: index,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {},
-                      child: SizedBox(
-                        width: 32,
-                        height: 32,
-                        child: Center(
-                          child: Icon(
-                            Icons.drag_indicator_rounded,
-                            size: 18,
-                            color: isDark ? Colors.white30 : zt.textTertiary,
-                          ),
-                        ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 0.8,
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : zt.hairline,
+              ),
+              const SizedBox(height: 9),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: _metricPod(
+                      context,
+                      icon: Icons.link_rounded,
+                      value: Uri.parse(device.baseUrl).authority,
+                      isDark: isDark,
+                    ),
+                  ),
+                  Container(
+                    width: 0.8,
+                    height: 12,
+                    margin: const EdgeInsets.symmetric(horizontal: 8),
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.06)
+                        : zt.hairline,
+                  ),
+                  Expanded(
+                    child: _credentialPod(
+                      context,
+                      dateText: l10n.deviceAddedOn(
+                        '${device.createdAt.month}/${device.createdAt.day}',
                       ),
+                      isDark: isDark,
                     ),
                   ),
                 ],
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Container(
-            height: 0.8,
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.06)
-                : zt.hairline,
-          ),
-          const SizedBox(height: 9),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: _metricPod(
-                  context,
-                  icon: unread > 0
-                      ? Icons.notifications_active_rounded
-                      : Icons.notifications_none_rounded,
-                  value: unread > 0
-                      ? l10n.telemetryUnreadCount(unread)
-                      : l10n.metricUnreadZero,
-                  valueColor: unread > 0 ? zt.accent : zt.textTertiary,
-                  isAlert: unread > 0,
-                  isDark: isDark,
-                ),
-              ),
-              Container(
-                width: 0.8,
-                height: 12,
-                margin: const EdgeInsets.symmetric(horizontal: 8),
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.06)
-                    : zt.hairline,
-              ),
-              Expanded(
-                child: _credentialPod(
-                  context,
-                  dateText: l10n.deviceAddedOn(
-                    '${device.createdAt.month}/${device.createdAt.day}',
-                  ),
-                  isDark: isDark,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      ),
+        ),
       ),
     );
   }
 
-  /// P4-2 长按快捷菜单：置顶/换链/复制链接/通知覆盖/删除。
+  /// 长按快捷菜单支持置顶、换链、复制房间地址与删除。
   Future<void> _showQuickMenu(BuildContext context, WidgetRef ref) async {
     final l10n = AppLocalizations.of(context)!;
-    final pinned =
-        ref.read(deviceListProvider.notifier).isPinned(device);
-    final override = NotificationGatePolicy.overrideOf(device.params);
+    final pinned = device.pinned;
     final action = await showZrSheet<String>(
       context: context,
       builder: (sheetContext) {
         final zt = sheetContext.zt;
-        Widget entry(String value, IconData icon, String label,
-            {Color? color}) {
+        Widget entry(
+          String value,
+          IconData icon,
+          String label, {
+          Color? color,
+        }) {
           return InkWell(
             key: Key('device-quick-menu-$value'),
             onTap: () => Navigator.pop(sheetContext, value),
             child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
               child: Row(
                 children: [
                   Icon(icon, size: 18, color: color ?? zt.textLo),
@@ -1486,36 +1354,28 @@ class _DeviceCard extends ConsumerWidget {
               pinned ? l10n.uxUnpin : l10n.uxPin,
             ),
             Container(
-                height: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 14),
-                color: zt.hairline),
+              height: 1,
+              margin: const EdgeInsets.symmetric(horizontal: 14),
+              color: zt.hairline,
+            ),
             entry('replace', Icons.sync_alt, l10n.menuReplace),
             Container(
-                height: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 14),
-                color: zt.hairline),
+              height: 1,
+              margin: const EdgeInsets.symmetric(horizontal: 14),
+              color: zt.hairline,
+            ),
             entry('copy', Icons.link_rounded, l10n.uxCopyLink),
             Container(
-                height: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 14),
-                color: zt.hairline),
-            entry(
-              'notify',
-              override == ZrNotifyOverride.off
-                  ? Icons.notifications_off_outlined
-                  : Icons.notifications_active_outlined,
-              '${l10n.uxNotifyOverride} · ${switch (override) {
-                ZrNotifyOverride.on => l10n.uxNotifyOn,
-                ZrNotifyOverride.off => l10n.uxNotifyOff,
-                ZrNotifyOverride.inherit => l10n.uxNotifyInherit,
-              }}',
+              height: 1,
+              margin: const EdgeInsets.symmetric(horizontal: 14),
+              color: zt.hairline,
             ),
-            Container(
-                height: 1,
-                margin: const EdgeInsets.symmetric(horizontal: 14),
-                color: zt.hairline),
-            entry('delete', Icons.delete_outline, l10n.menuDelete,
-                color: zt.danger),
+            entry(
+              'delete',
+              Icons.delete_outline,
+              l10n.menuDelete,
+              color: zt.danger,
+            ),
             const SizedBox(height: 6),
           ],
         );
@@ -1532,111 +1392,31 @@ class _DeviceCard extends ConsumerWidget {
         await _replace(context, ref);
       case 'copy':
         ZrHaptics.tap();
-        final url = LinkBuilder.buildUrl(device).toString();
+        final url = Uri.parse(device.baseUrl).removeFragment().toString();
         await Clipboard.setData(ClipboardData(text: url));
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.uxLinkCopied)),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(l10n.uxLinkCopied)));
         }
-      case 'notify':
-        await _pickNotifyOverride(context, ref);
       case 'delete':
         await _confirmDelete(context, ref);
     }
-  }
-
-  /// P3-1 每设备通知覆盖选择（on/off/inherit）。
-  Future<void> _pickNotifyOverride(BuildContext context, WidgetRef ref) async {
-    final l10n = AppLocalizations.of(context)!;
-    final current = NotificationGatePolicy.overrideOf(device.params);
-    final choice = await showZrSheet<String>(
-      context: context,
-      builder: (sheetContext) {
-        final zt = sheetContext.zt;
-        Widget entry(String value, String label, String sub) => InkWell(
-              key: Key('notify-override-$value'),
-              onTap: () => Navigator.pop(sheetContext, value),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                child: Row(
-                  children: [
-                    Icon(
-                      current.name == value
-                          ? Icons.check_circle
-                          : Icons.radio_button_unchecked,
-                      size: 20,
-                      color: current.name == value ? zt.accent : zt.textLo,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(label,
-                              style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: zt.textHi)),
-                          const SizedBox(height: 1),
-                          Text(sub,
-                              style: TextStyle(
-                                  fontSize: 11.5, color: zt.textLo)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-              child: Text(
-                l10n.uxNotifyOverride,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: zt.textHi,
-                ),
-              ),
-            ),
-            Divider(height: 1, color: zt.hairline),
-            entry('inherit', l10n.uxNotifyInherit, l10n.uxNotifyInheritSub),
-            entry('on', l10n.uxNotifyOn, l10n.uxNotifyOnSub),
-            entry('off', l10n.uxNotifyOff, l10n.uxNotifyOffSub),
-            const SizedBox(height: 6),
-          ],
-        );
-      },
-    );
-    if (choice == null || !context.mounted) return;
-    ZrHaptics.tap();
-    await ref
-        .read(deviceListProvider.notifier)
-        .setNotifyOverride(device.id, choice);
   }
 
   Widget _metricPod(
     BuildContext context, {
     required IconData icon,
     required String value,
-    required Color valueColor,
-    required bool isAlert,
     required bool isDark,
   }) {
     final zt = context.zt;
-    final badgeBg = isAlert
-        ? zt.accent.withValues(alpha: 0.12)
-        : (isDark ? Colors.white.withValues(alpha: 0.04) : zt.surfaceHover);
-    final badgeBorder = isAlert
-        ? zt.accent.withValues(alpha: 0.30)
-        : (isDark ? Colors.white.withValues(alpha: 0.07) : zt.hairline);
-    final iconColor = isAlert ? zt.accent : zt.textTertiary;
+    final badgeBg = isDark
+        ? Colors.white.withValues(alpha: 0.04)
+        : zt.surfaceHover;
+    final badgeBorder = isDark
+        ? Colors.white.withValues(alpha: 0.07)
+        : zt.hairline;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -1649,9 +1429,7 @@ class _DeviceCard extends ConsumerWidget {
             color: badgeBg,
             border: Border.all(color: badgeBorder, width: 0.7),
           ),
-          child: Center(
-            child: Icon(icon, size: 13.5, color: iconColor),
-          ),
+          child: Center(child: Icon(icon, size: 13.5, color: zt.textTertiary)),
         ),
         const SizedBox(width: 7),
         Expanded(
@@ -1661,9 +1439,9 @@ class _DeviceCard extends ConsumerWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
-              fontWeight: isAlert ? FontWeight.w700 : FontWeight.w500,
+              fontWeight: FontWeight.w500,
               letterSpacing: -0.1,
-              color: valueColor,
+              color: zt.textLo,
             ),
           ),
         ),
@@ -1693,10 +1471,7 @@ class _DeviceCard extends ConsumerWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(5),
             color: badgeBg,
-            border: Border.all(
-              color: badgeBorder,
-              width: 0.7,
-            ),
+            border: Border.all(color: badgeBorder, width: 0.7),
           ),
           child: Center(
             child: Icon(
@@ -1924,11 +1699,7 @@ class _DeviceCard extends ConsumerWidget {
               Text(
                 l10n.deleteDeviceBody,
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.5,
-                  color: zt.textLo,
-                ),
+                style: TextStyle(fontSize: 13, height: 1.5, color: zt.textLo),
               ),
               const SizedBox(height: 16),
               Row(
@@ -2007,10 +1778,7 @@ class _SettingsGearState extends ConsumerState<_SettingsGear> {
       icon: Stack(
         clipBehavior: Clip.none,
         children: [
-          Icon(
-            Icons.settings_outlined,
-            color: context.zt.textLo,
-          ),
+          Icon(Icons.settings_outlined, color: context.zt.textLo),
           if (_risk)
             Positioned(
               top: -1,
@@ -2037,10 +1805,9 @@ class _SettingsGearState extends ConsumerState<_SettingsGear> {
 }
 
 class _AddDeviceCard extends StatelessWidget {
-  const _AddDeviceCard({required this.onTap, this.onLogin});
+  const _AddDeviceCard({required this.onTap});
 
   final VoidCallback onTap;
-  final VoidCallback? onLogin;
 
   @override
   Widget build(BuildContext context) {
@@ -2106,48 +1873,19 @@ class _AddDeviceCard extends StatelessWidget {
                             const SizedBox(height: 2.5),
                             Text(
                               l10n.addDeviceCardSub,
-                              style: TextStyle(fontSize: 11.5, color: zt.textLo),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: zt.textLo,
+                              ),
                             ),
                           ],
                         ),
                       ),
-                      Icon(
-                        Icons.qr_code_scanner,
-                        size: 20,
-                        color: zt.textLo,
-                      ),
+                      Icon(Icons.qr_code_scanner, size: 20, color: zt.textLo),
                     ],
                   ),
                 ),
               ),
-              // 与「接入新设备」区分的次级入口：已有账号先登录，不必先有设备。
-              if (onLogin != null) ...[
-                Divider(height: 1, indent: 16, endIndent: 16, color: zt.hairline),
-                InkWell(
-                  key: const Key('add-device-login'),
-                  borderRadius: const BorderRadius.vertical(
-                    bottom: Radius.circular(12),
-                  ),
-                  onTap: onLogin,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 11,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.login_rounded, size: 14, color: zt.textLo),
-                        const SizedBox(width: 6),
-                        Text(
-                          l10n.acctLoginEntryHint,
-                          style: TextStyle(fontSize: 12.5, color: zt.textLo),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
         ),
@@ -2323,10 +2061,7 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
                         ? AppLocalizations.of(context)!.scannerHint
                         : AppLocalizations.of(context)!.scannerReplaceHint,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.white70,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
                   ),
                 ],
               ),
@@ -2361,57 +2096,14 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
     final replaceOf = widget.replaceOf;
     if (replaceOf != null) {
       _navigating = true;
-      final l10n = AppLocalizations.of(context)!;
-      final dup = findDuplicateBySidExcept(
-        ref.read(deviceListProvider),
-        device,
-        replaceOf.id,
-      );
-      if (dup != null) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.replaceDuplicate(dup.displayName(l10n)))),
-        );
-        Navigator.of(context).pop();
-        return;
-      }
-      await ref
-          .read(deviceListProvider.notifier)
-          .replaceLink(replaceOf.id, device);
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10n.replaceDone)));
-      Navigator.of(context).pop();
-      final index = ref
-          .read(deviceListProvider)
-          .indexWhere((d) => d.id == replaceOf.id);
-      if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
-      return;
-    }
-
-    final dup = findDuplicateBySid(ref.read(deviceListProvider), device);
-    if (dup != null) {
-      _navigating = true;
-      if (!mounted) return;
-      final l10n = AppLocalizations.of(context)!;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.importDuplicate(dup.displayName(l10n)))),
-      );
-      Navigator.of(context).pop();
-      final index = ref.read(deviceListProvider).indexOf(dup);
-      if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
+      await _applyReplaceLink(context, ref, replaceOf, device);
+      if (mounted) Navigator.of(context).pop();
       return;
     }
 
     _navigating = true;
-    await ref.read(deviceListProvider.notifier).add(device);
-    if (!mounted) return;
-    ZrHaptics.success();
-    Navigator.of(context).pop();
-    ref
-        .read(activeTabProvider.notifier)
-        .set(ref.read(deviceListProvider).length - 1);
+    await _addDevice(context, ref, device);
+    if (mounted) Navigator.of(context).pop();
   }
 }
 
@@ -2519,45 +2211,4 @@ class _ScannerOverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-/// P4-2 设备卡徽章 chip（待审批/今日已领）。
-class _ZrBadgeChip extends StatelessWidget {
-  const _ZrBadgeChip({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: color.withValues(alpha: 0.30)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 11, color: color),
-          const SizedBox(width: 3),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

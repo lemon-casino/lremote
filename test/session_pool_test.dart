@@ -1,8 +1,10 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zremote/models/device.dart';
 import 'package:zremote/services/device_store.dart';
+import 'package:zremote/services/link_builder.dart';
 import 'package:zremote/state/session_pool.dart';
 
 class _StubDevices extends DeviceListNotifier {
@@ -16,20 +18,95 @@ class _StubDevices extends DeviceListNotifier {
 
 RemoteDevice _device(String id) => RemoteDevice(
   id: id,
-  baseUrl: 'https://example.invalid',
-  params: const {},
+  baseUrl: 'https://worker.example/p/room_000$id',
+  roomId: 'room_000$id',
   label: 'lab-$id',
   createdAt: DateTime(2026),
 );
 
-ProviderContainer _container(List<RemoteDevice> devices) =>
-    ProviderContainer(
-      overrides: [deviceListProvider.overrideWith(() => _StubDevices(devices))],
-    )..read(deviceListProvider);
+ProviderContainer _container(List<RemoteDevice> devices) => ProviderContainer(
+  overrides: [deviceListProvider.overrideWith(() => _StubDevices(devices))],
+)..read(deviceListProvider);
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  const secureChannel = MethodChannel(
+    'plugins.it_nomads.com/flutter_secure_storage',
+  );
+  final storage = <String, String>{};
+
   setUp(() {
+    storage.clear();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(secureChannel, (
+      call,
+    ) async {
+      final args = call.arguments as Map<Object?, Object?>;
+      final key = args['key'] as String;
+      switch (call.method) {
+        case 'read':
+          return storage[key];
+        case 'write':
+          storage[key] = args['value'] as String;
+          return null;
+        case 'delete':
+          storage.remove(key);
+          return null;
+      }
+      return null;
+    });
     SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+  tearDown(() {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      secureChannel,
+      null,
+    );
+  });
+
+  group('Worker rooms in secure storage', () {
+    test('ignores stored ZCode accounts and device entries', () async {
+      storage['zremote.device.index'] = '["legacy"]';
+      storage['zremote.device.legacy'] = '{"params":{"sid":"legacy"}}';
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final devices = container.read(deviceListProvider.notifier);
+      await devices.whenLoaded;
+      await devices.add(_device('a'));
+      expect(container.read(deviceListProvider).single.id, 'a');
+      expect((await DeviceStore.instance.loadAll()).single.id, 'a');
+      expect(storage.containsKey('zremote.device.legacy'), isTrue);
+    });
+
+    test(
+      'queued imports deduplicate and an old ACK preserves the fresh QR',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final devices = container.read(deviceListProvider.notifier);
+        final invitation = LinkBuilder.parse(
+          'https://worker.example/p/room_1234#c=original_token',
+          id: 'local-id',
+        )!.copyWith(label: 'Office', pinned: true);
+        final fresh = LinkBuilder.parse(
+          'https://worker.example/p/room_1234#c=updated_token',
+        )!;
+
+        await Future.wait([devices.add(invitation), devices.add(fresh)]);
+        await devices.clearCapability(invitation);
+        final saved = container.read(deviceListProvider).single;
+        expect(saved.id, invitation.id);
+        expect(saved.label, invitation.label);
+        expect(saved.pinned, isTrue);
+        expect(saved.capability, fresh.capability);
+
+        await devices.clearCapability(saved);
+        expect(container.read(deviceListProvider).single.capability, isNull);
+        expect(
+          (await DeviceStore.instance.loadAll()).single.capability,
+          isNull,
+        );
+      },
+    );
   });
 
   group('ActiveTabNotifier 启动恢复', () {

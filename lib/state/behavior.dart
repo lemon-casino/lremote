@@ -15,31 +15,23 @@ ZrRestorePolicy restorePolicyOf(String? key) => switch (key) {
   _ => ZrRestorePolicy.lastDevice,
 };
 
-/// 会话行为配置（P3-4）：新任务默认权限模式 / 启动恢复 / 设备软上限。
+/// 会话行为配置（P3-4）：启动恢复与设备软上限。
 class BehaviorPrefs {
   const BehaviorPrefs({
-    this.defaultMode = 'build',
     this.restorePolicy = ZrRestorePolicy.lastDevice,
     this.softLimit = 5,
   });
-
-  /// 新任务默认权限模式（automation_form 预填；build/guarded/plan/yolo）。
-  final String defaultMode;
 
   final ZrRestorePolicy restorePolicy;
 
   /// 设备软上限（1-10；manage_page 添加超限提醒弹窗读它）。
   final int softLimit;
 
-  BehaviorPrefs copyWith({
-    String? defaultMode,
-    ZrRestorePolicy? restorePolicy,
-    int? softLimit,
-  }) => BehaviorPrefs(
-    defaultMode: defaultMode ?? this.defaultMode,
-    restorePolicy: restorePolicy ?? this.restorePolicy,
-    softLimit: softLimit ?? this.softLimit,
-  );
+  BehaviorPrefs copyWith({ZrRestorePolicy? restorePolicy, int? softLimit}) =>
+      BehaviorPrefs(
+        restorePolicy: restorePolicy ?? this.restorePolicy,
+        softLimit: softLimit ?? this.softLimit,
+      );
 }
 
 class BehaviorNotifier extends Notifier<BehaviorPrefs> {
@@ -63,9 +55,6 @@ class BehaviorNotifier extends Notifier<BehaviorPrefs> {
     await DeviceStore.instance.setBehaviorPrefs(value);
     state = value;
   }
-
-  Future<void> setDefaultMode(String mode) =>
-      set(state.copyWith(defaultMode: mode));
 
   Future<void> setRestorePolicy(ZrRestorePolicy policy) =>
       set(state.copyWith(restorePolicy: policy));

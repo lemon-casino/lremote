@@ -479,6 +479,7 @@ export default class UserContentController implements Disposable {
       return;
     }
     let context = this.inAppWebView.context as common.UIAbilityContext;
-    context.eventHub.emit(EventConstant.EVENT_UPDATE_STARTSCRIPTS, this.allStartScriptItem.convertToArray())
+    context.eventHub.emit(EventConstant.EVENT_UPDATE_STARTSCRIPTS,
+      this.inAppWebView.id, this.allStartScriptItem.convertToArray())
   }
 }

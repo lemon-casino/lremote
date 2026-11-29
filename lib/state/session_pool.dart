@@ -4,198 +4,167 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/device.dart';
+import '../services/device_import.dart';
 import '../services/device_store.dart';
 import 'behavior.dart';
 
 class DeviceListNotifier extends Notifier<List<RemoteDevice>> {
+  Future<void> _operations = Future.value();
+  Future<void> _loading = Future.value();
+
+  Future<void> get whenLoaded => _loading;
+
   @override
   List<RemoteDevice> build() {
-    _load();
-    return [];
+    _loading = _load();
+    _operations = _loading;
+    return const [];
   }
 
   Future<void> _load() async {
-    state = await DeviceStore.instance.loadAll();
-  }
-
-  Future<void> add(RemoteDevice device) async {
-    await DeviceStore.instance.add(device);
-    // 新设备继承全局自动领取默认值（20261117-1230 R1）：所有新增路径
-    // （登录导入/账号库/深链/扫码）都经此漏斗，统一初始化领取配置。
     try {
-      await DeviceStore.instance.initClaimConfigForNewDevice(device.id);
-    } catch (e) {
-      debugPrint('[device-list] init claim config failed: $e');
+      final devices = await DeviceStore.instance.loadAll();
+      if (ref.mounted) state = devices;
+    } catch (_) {
+      debugPrint('[device-list] Could not load saved rooms');
     }
-    state = [...state, device];
   }
 
-  Future<void> rename(String id, String label) async {
-    RemoteDevice? target;
-    for (final d in state) {
-      if (d.id == id) {
-        target = d;
-        break;
-      }
-    }
-    if (target == null || label.trim().isEmpty) return;
-    final updated = target.copyWith(label: label.trim());
-    await DeviceStore.instance.update(updated);
-    state = [
-      for (final d in state)
-        if (d.id == id) updated else d,
-    ];
-  }
-
-  /// P4-2 置顶：params key `pinned`='1' + 移到列表头（落盘=设备 JSON +
-  /// 顺序索引）；取消置顶只清键不挪位。
-  static const kPinnedParamKey = 'pinned';
-
-  bool isPinned(RemoteDevice device) => device.params[kPinnedParamKey] == '1';
-
-  Future<void> setPinned(String id, bool pinned) async {
-    RemoteDevice? target;
-    for (final d in state) {
-      if (d.id == id) {
-        target = d;
-        break;
-      }
-    }
-    if (target == null) return;
-    if (isPinned(target) == pinned) return;
-    // 挪位前先记住当前 activeTab 指向的设备 id（挪位后按 id 跟随修正）。
-    final activeId = _activeDeviceId();
-    final params = Map.of(target.params);
-    if (pinned) {
-      params[kPinnedParamKey] = '1';
-    } else {
-      params.remove(kPinnedParamKey);
-    }
-    final updated = RemoteDevice(
-      id: target.id,
-      baseUrl: target.baseUrl,
-      params: params,
-      label: target.label,
-      createdAt: target.createdAt,
-      kind: target.kind,
+  // Room and index writes share a single queue, including async WebView ACKs.
+  Future<void> _enqueue(Future<void> Function() operation) {
+    final result = _operations.then((_) async {
+      if (ref.mounted) await operation();
+    });
+    _operations = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
     );
-    await DeviceStore.instance.update(updated);
-    var next = [
-      for (final d in state)
-        if (d.id == id) updated else d,
-    ];
-    if (pinned) {
-      // 置顶 = 移到列表头（remove-then-insert）。
-      next.remove(updated);
-      next.insert(0, updated);
-    }
-    await DeviceStore.instance.saveOrder([for (final d in next) d.id]);
-    state = next;
-    if (activeId != null) {
-      final i = next.indexWhere((d) => d.id == activeId);
-      if (i >= 0 && ref.read(activeTabProvider) != i) {
-        ref.read(activeTabProvider.notifier).set(i);
+    return result;
+  }
+
+  Future<void> add(RemoteDevice device) => _enqueue(() async {
+    final existing = findDuplicateRoom(state, device);
+    if (existing != null) {
+      if (device.capability != null &&
+          existing.capability != device.capability) {
+        await _saveReplacement(existing, device);
       }
+      return;
+    }
+    await DeviceStore.instance.add(device);
+    if (ref.mounted) state = [...state, device];
+  });
+
+  Future<void> rename(String id, String label) => _enqueue(() async {
+    final target = _device(id);
+    final name = label.trim();
+    if (target == null || name.isEmpty) return;
+    await _update(target.copyWith(label: name));
+  });
+
+  bool isPinned(RemoteDevice device) => device.pinned;
+
+  Future<void> setPinned(String id, bool pinned) => _enqueue(() async {
+    final target = _device(id);
+    if (target == null || target.pinned == pinned) return;
+    final updated = target.copyWith(pinned: pinned);
+    if (!pinned) {
+      await _update(updated);
+      return;
+    }
+
+    final activeId = _activeDeviceId();
+    final next = [updated, ...state.where((device) => device.id != id)];
+    await DeviceStore.instance.update(updated);
+    await DeviceStore.instance.saveOrder([
+      for (final device in next) device.id,
+    ]);
+    _publishOrder(next, activeId);
+  });
+
+  Future<void> remove(String id) => _enqueue(() async {
+    await DeviceStore.instance.remove(id);
+    if (ref.mounted) state = state.where((device) => device.id != id).toList();
+  });
+
+  Future<void> reorder(int oldIndex, int newIndex) => _enqueue(() async {
+    if (oldIndex < 0 || oldIndex >= state.length) return;
+    if (oldIndex < newIndex) newIndex -= 1;
+    if (newIndex < 0 || newIndex >= state.length || oldIndex == newIndex) {
+      return;
+    }
+
+    final activeId = _activeDeviceId();
+    final next = [...state];
+    final moved = next.removeAt(oldIndex);
+    next.insert(newIndex, moved);
+    await DeviceStore.instance.saveOrder([
+      for (final device in next) device.id,
+    ]);
+    _publishOrder(next, activeId);
+  });
+
+  Future<void> replaceLink(String id, RemoteDevice parsed) =>
+      _enqueue(() async {
+        final target = _device(id);
+        if (target == null ||
+            findDuplicateRoomExcept(state, parsed, id) != null) {
+          return;
+        }
+        await _saveReplacement(target, parsed);
+      });
+
+  Future<void> clearCapability(RemoteDevice paired) => _enqueue(() async {
+    final current = _device(paired.id);
+    if (current == null ||
+        current.baseUrl != paired.baseUrl ||
+        current.capability == null ||
+        current.capability != paired.capability) {
+      return;
+    }
+    await _update(current.copyWith(clearCapability: true));
+  });
+
+  Future<void> _saveReplacement(RemoteDevice target, RemoteDevice parsed) =>
+      _update(
+        RemoteDevice(
+          id: target.id,
+          baseUrl: parsed.baseUrl,
+          roomId: parsed.roomId,
+          capability: parsed.capability,
+          label: target.label.isNotEmpty ? target.label : parsed.label,
+          createdAt: target.createdAt,
+          pinned: target.pinned,
+        ),
+      );
+
+  Future<void> _update(RemoteDevice updated) async {
+    await DeviceStore.instance.update(updated);
+    if (ref.mounted) {
+      state = [
+        for (final device in state)
+          if (device.id == updated.id) updated else device,
+      ];
     }
   }
+
+  RemoteDevice? _device(String id) =>
+      state.where((device) => device.id == id).firstOrNull;
 
   String? _activeDeviceId() {
     final active = ref.read(activeTabProvider);
-    final list = state;
-    return active < list.length ? list[active].id : null;
+    return active < state.length ? state[active].id : null;
   }
 
-  /// P3-1 每设备通知覆盖：params key `notifyOverride`（on/off/inherit）。
-  static const kNotifyOverrideParamKey = 'notifyOverride';
-
-  Future<void> setNotifyOverride(String id, String override) async {
-    RemoteDevice? target;
-    for (final d in state) {
-      if (d.id == id) {
-        target = d;
-        break;
-      }
-    }
-    if (target == null) return;
-    if (const ['on', 'off', 'inherit'].contains(override) == false) return;
-    if (target.params[kNotifyOverrideParamKey] == override ||
-        (override == 'inherit' &&
-            !target.params.containsKey(kNotifyOverrideParamKey))) {
-      return;
-    }
-    final params = Map.of(target.params);
-    if (override == 'inherit') {
-      params.remove(kNotifyOverrideParamKey);
-    } else {
-      params[kNotifyOverrideParamKey] = override;
-    }
-    final updated = RemoteDevice(
-      id: target.id,
-      baseUrl: target.baseUrl,
-      params: params,
-      label: target.label,
-      createdAt: target.createdAt,
-      kind: target.kind,
-    );
-    await DeviceStore.instance.update(updated);
-    state = [
-      for (final d in state)
-        if (d.id == id) updated else d,
-    ];
-  }
-
-  Future<void> remove(String id) async {
-    await DeviceStore.instance.remove(id);
-    state = state.where((d) => d.id != id).toList();
-  }
-
-  Future<void> reorder(int oldIndex, int newIndex) async {
-    if (oldIndex < 0 || oldIndex >= state.length) return;
-    if (oldIndex < newIndex) newIndex -= 1;
-    if (newIndex < 0 || newIndex >= state.length) return;
-    if (oldIndex == newIndex) return;
-
-    final active = ref.read(activeTabProvider);
-    final activeId = active < state.length ? state[active].id : null;
-
-    final reordered = [...state]..removeAt(oldIndex);
-    final moved = state[oldIndex];
-    reordered.insert(newIndex, moved);
-
-    await DeviceStore.instance
-        .saveOrder([for (final d in reordered) d.id]);
-    state = reordered;
-
+  void _publishOrder(List<RemoteDevice> next, String? activeId) {
+    if (!ref.mounted) return;
+    state = next;
     if (activeId != null) {
-      final i = reordered.indexWhere((d) => d.id == activeId);
-      if (i >= 0 && ref.read(activeTabProvider) != i) {
-        ref.read(activeTabProvider.notifier).set(i);
+      final index = next.indexWhere((device) => device.id == activeId);
+      if (index >= 0 && ref.read(activeTabProvider) != index) {
+        ref.read(activeTabProvider.notifier).set(index);
       }
     }
-  }
-
-  Future<void> replaceLink(String id, RemoteDevice parsed) async {
-    RemoteDevice? target;
-    for (final d in state) {
-      if (d.id == id) {
-        target = d;
-        break;
-      }
-    }
-    if (target == null) return;
-    final updated = RemoteDevice(
-      id: target.id,
-      baseUrl: parsed.baseUrl,
-      params: parsed.params,
-      label: target.label.isNotEmpty ? target.label : parsed.label,
-      createdAt: target.createdAt,
-      kind: parsed.kind,
-    );
-    await DeviceStore.instance.update(updated);
-    state = [
-      for (final d in state)
-        if (d.id == id) updated else d,
-    ];
   }
 }
 
@@ -219,11 +188,11 @@ class ActiveTabNotifier extends Notifier<int> {
     if (index < count) {
       _jumpedBeforeRestore = true;
       unawaited(
-        DeviceStore.instance.setLastDeviceId(
-          ref.read(deviceListProvider)[index].id,
-        ).catchError((e) {
-          debugPrint('[ZR] lastDevice 落盘失败: $e');
-        }),
+        DeviceStore.instance
+            .setLastDeviceId(ref.read(deviceListProvider)[index].id)
+            .catchError((e) {
+              debugPrint('[ZR] lastDevice 落盘失败: $e');
+            }),
       );
     }
   }
@@ -234,7 +203,10 @@ class ActiveTabNotifier extends Notifier<int> {
     // P3-4 启动恢复策略：lastDevice（现状）/first/none。
     final policy = (await DeviceStore.instance.behaviorPrefs()).restorePolicy;
     if (_jumpedBeforeRestore) return;
-    if (policy == ZrRestorePolicy.none) return;
+    if (policy == ZrRestorePolicy.none) {
+      state = ref.read(deviceListProvider).length;
+      return;
+    }
     if (policy == ZrRestorePolicy.first) {
       if (ref.read(deviceListProvider).isNotEmpty) state = 0;
       return;

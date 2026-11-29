@@ -6,19 +6,14 @@ import '../theme.dart';
 import 'bevel_card.dart';
 import 'section_label.dart';
 
-/// 平台限制说明卡（开发计划 20261115-0901 P5-2 初版仅 iOS；
-/// 20261116-1434 P4 泛化为「各平台限制说明」，新增鸿蒙条目）。
-///
-/// iOS 与鸿蒙各显各自条目，Android 不显示；[visible] 仅供测试强制指定。
-/// 文案如实告知（不冒充支持）；鸿蒙条目在 P6 真机走查后定稿。
+/// iOS 和鸿蒙的后台工作区说明卡。
 class PlatformLimitsSection extends StatelessWidget {
   const PlatformLimitsSection({super.key, this.visible});
 
   /// null = 跟随真实平台判定；true/false 供测试注入。
   final bool? visible;
 
-  bool get _show =>
-      visible ?? (PlatformCaps.isIOS || PlatformCaps.isOhos);
+  bool get _show => visible ?? (PlatformCaps.isIOS || PlatformCaps.isOhos);
 
   @override
   Widget build(BuildContext context) {
@@ -50,22 +45,6 @@ class PlatformLimitsSection extends StatelessWidget {
                 body: isOhos
                     ? l10n.platformLimitsOhosKeepaliveBody
                     : l10n.platformLimitsKeepaliveBody,
-              ),
-              const SizedBox(height: 8),
-              _LimitRow(
-                icon: Icons.people_outline,
-                title: l10n.platformLimitsIsolationTitle,
-                body: isOhos
-                    ? l10n.platformLimitsOhosIsolationBody
-                    : l10n.platformLimitsIsolationBody,
-              ),
-              const SizedBox(height: 8),
-              _LimitRow(
-                icon: Icons.notifications_active_outlined,
-                title: l10n.platformLimitsNotifyTitle,
-                body: isOhos
-                    ? l10n.platformLimitsOhosNotifyBody
-                    : l10n.platformLimitsNotifyBody,
               ),
             ],
           ),

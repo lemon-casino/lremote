@@ -94,7 +94,7 @@ void main() {
     for (final p in [ZT.dark, ZT.light]) {
       expect(p.statusColor(null), p.warn);
       expect(p.statusColor(SessionStatus.loading), p.warn);
-      expect(p.statusColor(SessionStatus.live), p.live);
+      expect(p.statusColor(SessionStatus.ready), p.live);
       expect(p.statusColor(SessionStatus.error), p.danger);
     }
   });

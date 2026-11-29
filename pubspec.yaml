@@ -1,5 +1,5 @@
 name: zremote
-description: "ZRemote — ZCode 桌面端远程控制伴侣 App：扫码导入，多设备并行会话，生物识别门禁。"
+description: "ZRemoteX mobile companion for LCode Worker remote control."
 publish_to: 'none'
 
 version: 2.3.0+19
@@ -20,7 +20,7 @@ dependencies:
   # fork 兼容；CPF 主包新增的 dispose() 调用本地接口没有，stock SDK 测试编译
   # 会挂），仅追加 flutter_inappwebview_ohos 实现子包注册 ohos 平台。
   flutter_inappwebview: ^6.1.5
-  # ohos 实现子包 vendor 化到 third_party（同 file_picker：pub git 缓存
+  # ohos 实现子包 vendor 化到 third_party（pub git 缓存
   # 绝对路径会被 hvigor 00303231 拒绝——旧架构 ohos 平台包需相对 srcPath）。
   flutter_inappwebview_ohos:
     path: third_party/flutter_inappwebview_ohos
@@ -54,10 +54,6 @@ dependencies:
   package_info_plus:
     path: third_party/package_info_plus
   uuid: ^4.6.0
-  # flutter_local_notifications 暂保留 stock hosted：CPF fork（22.0.1-ohos tag
-  # 与 19.5.0 均同）lib 内 9 处 TargetPlatform.ohos（Flutter-OH 专有），stock
-  # SDK 下整个 app 编译失败；鸿蒙通知通道待 Flutter-OH 统一构建时评估。
-  flutter_local_notifications: ^22.3.0
   url_launcher:
     git:
       url: https://gitcode.com/CPF-Flutter/flutter_packages.git
@@ -65,25 +61,7 @@ dependencies:
       ref: br_url_launcher-v6.3.2_ohos
   intl: ^0.20.2
 
-  # V2.0 新增（开发计划 20261115-0901 P5-5 统一落位）
   dio: ^5.7.0
-  cryptography: ^2.7.0
-  share_plus:
-    path: third_party/share_plus
-  path_provider:
-    git:
-      url: https://gitcode.com/CPF-Flutter/flutter_packages.git
-      path: packages/path_provider/path_provider
-      ref: br_path_provider-v2.1.5_ohos
-  # file_picker 全平台统一 stock hosted（11.x，兼容 win32 ^5 生态）。
-  # 曾评估 13.x：其 windows_file_picker 链要 win32 ^6，与 share_plus/
-  # secure_storage fork（锁 ^5）冲突；ohos 侧 .zsb 导入暂降级（调用处
-  # catch 提示），导出不受影响。
-  file_picker: ^11.0.3
-  # device_info_plus 暂保留 stock hosted：CPF fork 主包 lib 内联 ohos 实现
-  # 且使用 Flutter-OH 专有的 Platform.isOhos，stock SDK 下测试编译失败
-  # （宁缺毋滥，见车道 B 适配对照表「风险」列）。
-  device_info_plus: ">=11.0.0 <14.0.0"
 
 dev_dependencies:
   flutter_test:
@@ -103,20 +81,10 @@ dependency_overrides:
   # 绝对路径 hvigor 不收），用 overrides 改指向仓库内 vendor 副本。
   shared_preferences_ohos:
     path: third_party/shared_preferences_ohos
-  path_provider_ohos:
-    path: third_party/path_provider_ohos
   url_launcher_ohos:
     path: third_party/url_launcher_ohos
   local_auth_ohos:
     path: third_party/local_auth_ohos
-  # share_plus_platform_interface（CPF fork）内部依赖 path_provider 指向
-  # openharmony-sig/flutter_packages master；统一覆盖为 CPF fork 分支，
-  # 避免同一包双 git 源版本冲突。
-  path_provider:
-    git:
-      url: https://gitcode.com/CPF-Flutter/flutter_packages.git
-      path: packages/path_provider/path_provider
-      ref: br_path_provider-v2.1.5_ohos
   # local_auth_ohos（CPF fork）锁 intl <0.19.0，但其 Dart 侧仅用
   # Intl.message 稳定 API；本仓与 flutter_localizations 需要 intl 0.20.x，
   # 统一覆盖为 0.20.2。

@@ -42,11 +42,6 @@
               {
                 "scheme": "zrsong",
                 "host": "import"
-              },
-              {
-                "scheme": "https",
-                "host": "zcode.z.ai",
-                "pathStartWith": "/remote"
               }
             ]
           }

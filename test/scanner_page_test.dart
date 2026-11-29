@@ -27,8 +27,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(MobileScanner), findsOneWidget);
-    final keyBefore =
-        tester.widget<MobileScanner>(find.byType(MobileScanner)).key;
+    final keyBefore = tester
+        .widget<MobileScanner>(find.byType(MobileScanner))
+        .key;
     final stateBefore = tester.state<State<MobileScanner>>(
       find.byType(MobileScanner),
     );
@@ -54,14 +55,13 @@ void main() {
     );
   });
 
-  testWidgets('权限被拒后 resumed → 换新 controller 重建（f2984de 修复路径）', (
-    tester,
-  ) async {
+  testWidgets('权限被拒后 resumed → 换新 controller 重建（f2984de 修复路径）', (tester) async {
     await _pumpScanner(tester);
     await tester.pumpAndSettle();
 
-    final controllerBefore =
-        tester.widget<MobileScanner>(find.byType(MobileScanner)).controller;
+    final controllerBefore = tester
+        .widget<MobileScanner>(find.byType(MobileScanner))
+        .controller;
     final dynamic pageState = tester.state(find.byType(ScannerPage));
     pageState.debugMarkPermDenied();
     expect(pageState.debugScannerGeneration, 0);
@@ -75,8 +75,9 @@ void main() {
       const ValueKey<int>(1),
       reason: '代数递增 = MobileScanner 强制销毁重建',
     );
-    final controllerAfter =
-        tester.widget<MobileScanner>(find.byType(MobileScanner)).controller;
+    final controllerAfter = tester
+        .widget<MobileScanner>(find.byType(MobileScanner))
+        .controller;
     expect(
       identical(controllerBefore, controllerAfter),
       isFalse,
@@ -96,10 +97,10 @@ class _StubDevices extends DeviceListNotifier {
   List<RemoteDevice> build() => devices;
 }
 
-RemoteDevice _device(String id, String sid) => RemoteDevice(
+RemoteDevice _device(String id, String roomId) => RemoteDevice(
   id: id,
-  baseUrl: 'https://zcode.z.ai/remote/v4',
-  params: {'sid': sid, 'hash': 'h-$id'},
+  baseUrl: 'https://relay.example/p/$roomId',
+  roomId: roomId,
   label: '',
   createdAt: DateTime(2026),
 );
@@ -141,16 +142,16 @@ void _replaceGroup() {
   });
 
   testWidgets('更换模式提示文案切换为「扫新二维码」', (tester) async {
-    final a = _device('a', 'sid-a');
+    final a = _device('a', 'room-aaaa');
     await _pumpReplace(tester, [a], a);
     await tester.pumpAndSettle();
 
-    expect(find.text('扫描电脑端生成的新二维码'), findsOneWidget);
+    expect(find.textContaining('生成的新配对二维码'), findsOneWidget);
   });
 
-  testWidgets('扫到撞其他设备 sid 的码 → 拒绝更换（防重复接入），身份不动', (tester) async {
-    final a = _device('a', 'sid-a');
-    final b = _device('b', 'sid-b');
+  testWidgets('扫到属于另一条设备的房间码 → 拒绝更换（防重复接入），身份不动', (tester) async {
+    final a = _device('a', 'room-aaaa');
+    final b = _device('b', 'room-bbbb');
     await _pumpReplace(tester, [a, b], b);
     await tester.pumpAndSettle();
     final container = ProviderScope.containerOf(
@@ -159,7 +160,7 @@ void _replaceGroup() {
 
     final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
     scanner.onDetect!(
-      _capture('https://zcode.z.ai/remote/v4?sid=sid-a&hash=newhash'),
+      _capture('https://relay.example/p/room-aaaa#c=new-invite'),
     );
     await tester.pump();
     await tester.pumpAndSettle();
@@ -167,13 +168,13 @@ void _replaceGroup() {
     final devices = container.read(deviceListProvider);
     expect(devices.length, 2, reason: '不得新增条目');
     expect(devices[1].id, 'b');
-    expect(devices[1].sid, 'sid-b', reason: '撞车时目标设备身份不得被改写');
+    expect(devices[1].roomId, 'room-bbbb', reason: '撞车时目标设备身份不得被改写');
     expect(find.byType(ScannerPage), findsNothing, reason: '拒绝后收场返回');
   });
 
   testWidgets('扫到合法新链接 → 原条目换新身份，不新增设备', (tester) async {
-    final a = _device('a', 'sid-a');
-    final b = _device('b', 'sid-b');
+    final a = _device('a', 'room-aaaa');
+    final b = _device('b', 'room-bbbb');
     await _pumpReplace(tester, [a, b], b);
     await tester.pumpAndSettle();
     final container = ProviderScope.containerOf(
@@ -182,15 +183,15 @@ void _replaceGroup() {
 
     final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
     scanner.onDetect!(
-      _capture('https://zcode.z.ai/remote/v4?sid=sid-b2&hash=newhash'),
+      _capture('https://relay.example/p/room-bbbb2#c=new-invite'),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
     final devices = container.read(deviceListProvider);
     expect(devices.length, 2, reason: '更换不新增条目');
-    expect(devices[1].id, 'b', reason: 'id 不变：保活/通知/恢复不断线');
-    expect(devices[1].sid, 'sid-b2', reason: '控制身份已换成新链接');
-    expect(devices[1].params['hash'], 'newhash');
+    expect(devices[1].id, 'b', reason: '保留已保存的设备 ID');
+    expect(devices[1].roomId, 'room-bbbb2', reason: '控制身份已换成新链接');
+    expect(devices[1].capability, 'new-invite');
   });
 }

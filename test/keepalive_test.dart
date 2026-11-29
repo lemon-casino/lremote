@@ -39,8 +39,8 @@ class _StubDevices extends DeviceListNotifier {
 
 RemoteDevice _device(String id) => RemoteDevice(
   id: id,
-  baseUrl: 'https://example.invalid',
-  params: const {},
+  baseUrl: 'https://worker.example/p/room_000$id',
+  roomId: 'room_000$id',
   label: 'lab',
   createdAt: DateTime(2026),
 );
@@ -167,15 +167,17 @@ void main() {
     Future<void> drain() =>
         Future<void>.delayed(const Duration(milliseconds: 20));
 
-    ProviderContainer container({bool enabled = true, bool hasDevices = true}) =>
-        ProviderContainer(
-          overrides: [
-            keepAliveEnabledProvider.overrideWith(() => _StubSwitch(enabled)),
-            deviceListProvider.overrideWith(
-              () => _StubDevices(hasDevices ? [_device('d1')] : const []),
-            ),
-          ],
-        );
+    ProviderContainer container({
+      bool enabled = true,
+      bool hasDevices = true,
+    }) => ProviderContainer(
+      overrides: [
+        keepAliveEnabledProvider.overrideWith(() => _StubSwitch(enabled)),
+        deviceListProvider.overrideWith(
+          () => _StubDevices(hasDevices ? [_device('d1')] : const []),
+        ),
+      ],
+    );
 
     test('开关开 + 有设备：激活即拉起服务', () async {
       final c = container();

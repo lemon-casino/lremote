@@ -129,16 +129,17 @@ void main() {
   group('行为配置往返（P3-4）', () {
     testWidgets('脏值回落默认 + set 往返落盘', (tester) async {
       SharedPreferences.setMockInitialValues({
-        'zremote.behavior.defaultMode': 'yolo',
         'zremote.behavior.restore': 'first',
         'zremote.behavior.softLimit': 8,
       });
       final container = ProviderContainer();
       addTearDown(container.dispose);
-      expect(container.read(behaviorProvider).defaultMode, 'build');
+      expect(
+        container.read(behaviorProvider).restorePolicy,
+        ZrRestorePolicy.lastDevice,
+      );
       await tester.pump();
       final loaded = container.read(behaviorProvider);
-      expect(loaded.defaultMode, 'yolo');
       expect(loaded.restorePolicy, ZrRestorePolicy.first);
       expect(loaded.softLimit, 8);
 
@@ -152,19 +153,14 @@ void main() {
       await container
           .read(behaviorProvider.notifier)
           .setRestorePolicy(ZrRestorePolicy.none);
-      expect(
-        prefs.getString('zremote.behavior.restore'),
-        'none',
-      );
+      expect(prefs.getString('zremote.behavior.restore'), 'none');
     });
 
-    testWidgets('非法 mode / 越界 softLimit 落盘值回落', (tester) async {
+    testWidgets('越界 softLimit 落盘值回落', (tester) async {
       SharedPreferences.setMockInitialValues({
-        'zremote.behavior.defaultMode': 'edit',
         'zremote.behavior.softLimit': 42,
       });
       final loaded = await DeviceStore.instance.behaviorPrefs();
-      expect(loaded.defaultMode, 'build');
       expect(loaded.softLimit, 10);
     });
 
@@ -190,7 +186,9 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
-          relockDelayProvider.overrideWith(() => RelockDelayNotifier(initial: 5)),
+          relockDelayProvider.overrideWith(
+            () => RelockDelayNotifier(initial: 5),
+          ),
         ],
       );
       addTearDown(container.dispose);

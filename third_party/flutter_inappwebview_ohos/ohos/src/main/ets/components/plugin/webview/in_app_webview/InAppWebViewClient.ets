@@ -842,7 +842,7 @@ export default class InAppWebViewClient {
   }
   onErrorReceive = (event: OnErrorReceiveEvent) => {
     try {
-      Log.d(TAG, 'onErrorReceive=' + JSON.stringify(event))
+      Log.d(TAG, 'onErrorReceive')
       if (!this.isWebViewAlive()) {
         return;
       }
@@ -879,7 +879,7 @@ export default class InAppWebViewClient {
     }
   }
   onHttpErrorReceive = (event: OnHttpErrorReceiveEvent) => {
-    Log.d(TAG, 'onHttpErrorReceive=' + JSON.stringify(event))
+    Log.d(TAG, 'onHttpErrorReceive')
     if (!this.isWebViewAlive()) {
       return;
     }
@@ -902,7 +902,8 @@ export default class InAppWebViewClient {
   }
   onPageBegin = (event: OnPageBeginEvent) => {
     try {
-      Log.d(TAG, 'onPageBegin=' + JSON.stringify(event))
+      // Navigation URLs can contain a one-time remote pairing fragment.
+      Log.d(TAG, 'onPageBegin')
       if (!this.isWebViewAlive()) {
         return;
       }
@@ -938,7 +939,7 @@ export default class InAppWebViewClient {
   }
   onPageEnd = (event: OnPageEndEvent) => {
     try {
-      Log.d(TAG, 'onPageEnd=' + JSON.stringify(event))
+      Log.d(TAG, 'onPageEnd')
       if (!this.isWebViewAlive()) {
         return;
       }
@@ -1060,7 +1061,7 @@ export default class InAppWebViewClient {
   }
   onRefreshAccessedHistory = (event: OnRefreshAccessedHistoryEvent) => {
     try {
-      Log.d(TAG, 'onRefreshAccessedHistory=' + JSON.stringify(event))
+      Log.d(TAG, 'onRefreshAccessedHistory')
       if (!this.isWebViewAlive()) {
         return;
       }
@@ -1647,7 +1648,7 @@ export default class InAppWebViewClient {
   }
   onPageVisible = (event: OnPageVisibleEvent) => {
     try {
-      Log.d(TAG, 'onPageVisible=' + JSON.stringify(event))
+      Log.d(TAG, 'onPageVisible')
       if (!this.isWebViewAlive()) {
         return;
       }
