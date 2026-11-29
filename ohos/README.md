@@ -25,7 +25,7 @@
 3. **深链**（`module.json5` 第二个 `skills` 条目 `uris`）：
    - `zrsong://import`（自定义 scheme 兜底）
    - `https://zcode.z.ai/remote*`（App Links）
-4. **应用名/资源**：`AppScope` 与 `entry` 的 `string.json` 均写 `LCode`；
+4. **应用名/资源**：`AppScope` 与 `entry` 的 `string.json` 均写 `LLink`；
    `color.json` 启动背景 `#0B0B0C`（对齐 Android 启动背景）；
    `media/app_icon.png` / `media/icon.png` 暂用 `assets/brand/mark.png`（占位，
    正式图标待替换）。

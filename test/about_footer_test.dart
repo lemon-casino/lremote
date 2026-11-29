@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zremote/l10n/app_localizations.dart';
+import 'package:zremote/ui/about_page.dart';
 import 'package:zremote/ui/settings_page.dart';
 
 void main() {
@@ -23,7 +24,7 @@ void main() {
         .setMockMethodCallHandler(
           packageInfoChannel,
           (call) async => {
-            'appName': 'LCode',
+            'appName': 'LLink',
             'packageName': 'cn.song.zremote',
             'version': '1.4.0',
             'buildNumber': '7',
@@ -64,7 +65,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final repoLink = find.textContaining('github.com/SongRenShuo/zremote');
+    expect(find.textContaining('github.com/pjpv/zremote'), findsNothing);
+    final repoLink = find.textContaining('github.com/lemon-casino/lremote');
     await tester.tap(repoLink);
     await tester.pump();
 
@@ -72,7 +74,7 @@ void main() {
     expect(launches.single.method, 'launch');
     expect(
       launches.single.arguments['url'],
-      'https://github.com/SongRenShuo/zremote',
+      'https://github.com/lemon-casino/lremote',
     );
     expect(launches.single.arguments['useWebView'], isFalse);
 
@@ -86,5 +88,38 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(repoLink, findsOneWidget);
+  });
+
+  testWidgets('关于页的源码与问题链接都打开本仓库', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final urls = <String>[];
+    messenger.setMockMethodCallHandler(urlLauncherChannel, (call) async {
+      urls.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(urlLauncherChannel, null),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('zh'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: AboutPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('about-github-link')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('about-issues-link')));
+    await tester.pumpAndSettle();
+
+    expect(urls, [
+      'https://github.com/lemon-casino/lremote',
+      'https://github.com/lemon-casino/lremote/issues',
+    ]);
   });
 }

@@ -3,6 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_localizations.dart';
+import '../services/update_checker.dart';
 import '../theme.dart';
 import 'section_label.dart';
 
@@ -11,8 +12,7 @@ import 'section_label.dart';
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
 
-  static const _repoUrl = 'https://github.com/SongRenShuo/zremote';
-  static const _issuesUrl = 'https://github.com/SongRenShuo/zremote/issues';
+  static const _issuesUrl = '$kUpdateRepoUrl/issues';
 
   Future<void> _open(String url) async {
     try {
@@ -55,8 +55,11 @@ class AboutPage extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Image.asset('assets/brand/mark.png',
-                              width: 28, height: 28),
+                          Image.asset(
+                            'assets/brand/mark.png',
+                            width: 28,
+                            height: 28,
+                          ),
                           const SizedBox(width: 10),
                           Text(
                             l10n.appName,
@@ -93,14 +96,14 @@ class AboutPage extends StatelessWidget {
               key: const Key('about-github-link'),
               icon: Icons.code_rounded,
               label: l10n.aboutGitHub,
-              sub: 'github.com/SongRenShuo/zremote',
-              onTap: () => _open(_repoUrl),
+              sub: 'github.com/$kUpdateRepoSlug',
+              onTap: () => _open(kUpdateRepoUrl),
             ),
             _LinkTile(
               key: const Key('about-issues-link'),
               icon: Icons.bug_report_outlined,
               label: l10n.aboutIssues,
-              sub: 'github.com/SongRenShuo/zremote/issues',
+              sub: 'github.com/$kUpdateRepoSlug/issues',
               onTap: () => _open(_issuesUrl),
             ),
             const SizedBox(height: 12),
@@ -214,14 +217,19 @@ class _LinkTile extends StatelessWidget {
                     const SizedBox(height: 1),
                     Text(
                       sub,
-                      style:
-                          TextStyle(fontSize: 11.5, color: context.zt.textLo),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: context.zt.textLo,
+                      ),
                     ),
                   ],
                 ),
               ),
-              Icon(Icons.open_in_new_outlined,
-                  size: 15, color: context.zt.textLo),
+              Icon(
+                Icons.open_in_new_outlined,
+                size: 15,
+                color: context.zt.textLo,
+              ),
             ],
           ),
         ),

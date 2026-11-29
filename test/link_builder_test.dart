@@ -3,6 +3,41 @@ import 'package:zremote/models/device.dart';
 import 'package:zremote/services/link_builder.dart';
 
 void main() {
+  const direct = 'https://worker.example:8443/p/room_1234#c=abcdefgh';
+  String wrap(String link) => Uri(
+    scheme: 'zrsong',
+    host: 'import',
+    queryParameters: {'url': link},
+  ).toString();
+
+  test('direct and wrapped invitations produce the same device', () {
+    final now = DateTime(2026);
+    final plain = LinkBuilder.parse(direct, id: 'local', now: now)!;
+    final wrapped = LinkBuilder.parse(wrap(direct), id: 'local', now: now)!;
+    expect(wrapped.toJson(), plain.toJson());
+    expect(LinkBuilder.buildUrl(wrapped).toString(), direct);
+  });
+
+  test('rejects invalid and ambiguous app-link wrappers', () {
+    final wrapped = wrap(direct);
+    for (final input in [
+      wrapped.replaceFirst('://import', '://other'),
+      wrapped.replaceFirst('://import', '://@import'),
+      wrapped.replaceFirst('://import', '://user@import'),
+      wrapped.replaceFirst('://import', '://import/'),
+      wrapped.replaceFirst('://import', '://import:1'),
+      '$wrapped&url=${Uri.encodeQueryComponent(direct)}',
+      '$wrapped#extra',
+      wrap('javascript:alert(1)'),
+      wrap('http://worker.example/p/room_1234#c=abcdefgh'),
+      wrap('https://worker.example/p/room_1234'),
+      wrap('https://official.example/remote?sid=abc&hash=def'),
+      wrap(wrapped),
+    ]) {
+      expect(LinkBuilder.parse(input), isNull, reason: input);
+    }
+  });
+
   test('keeps a pairing token only in the invitation fragment', () {
     final device = LinkBuilder.parse(
       '  https://Worker.Example:443/p/room_1234/#c=%61bcdefgh_123&v=1  ',

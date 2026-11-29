@@ -61,18 +61,22 @@ class _ThrowAdapter implements HttpClientAdapter {
 
 const _releaseBody = {
   'tag_name': 'v2.1.0',
-  'html_url': 'https://github.com/SongRenShuo/zremote/releases/tag/v2.1.0',
+  'html_url': 'https://github.com/lemon-casino/lremote/releases/tag/v2.1.0',
   'assets': [
     {'name': 'app-release.apk', 'browser_download_url': 'https://x/apk'},
-    {'name': 'zremote-ios-unsigned.ipa', 'browser_download_url': 'https://x/ipa'},
+    {
+      'name': 'zremote-ios-unsigned.ipa',
+      'browser_download_url': 'https://x/ipa',
+    },
   ],
 };
 
-Dio _dio(HttpClientAdapter adapter) => Dio(BaseOptions(
-      sendTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 10),
-    ))
-  ..httpClientAdapter = adapter;
+Dio _dio(HttpClientAdapter adapter) => Dio(
+  BaseOptions(
+    sendTimeout: const Duration(seconds: 10),
+    receiveTimeout: const Duration(seconds: 10),
+  ),
+)..httpClientAdapter = adapter;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -80,10 +84,13 @@ void main() {
   group('UpdateChecker.parseRelease（P3-5）', () {
     const body = {
       'tag_name': 'v2.0.0',
-      'html_url': 'https://github.com/SongRenShuo/zremote/releases/tag/v2.0.0',
+      'html_url': 'https://github.com/lemon-casino/lremote/releases/tag/v2.0.0',
       'assets': [
         {'name': 'app-release.apk', 'browser_download_url': 'https://x/apk'},
-        {'name': 'zremote-ios-unsigned.ipa', 'browser_download_url': 'https://x/ipa'},
+        {
+          'name': 'zremote-ios-unsigned.ipa',
+          'browser_download_url': 'https://x/ipa',
+        },
       ],
     };
 
@@ -116,13 +123,11 @@ void main() {
     });
 
     test('无 apk 资产时 apkUrl 为 null 但仍有 releaseUrl 兜底', () {
-      final info = UpdateChecker.parseRelease('1.7.0', {
-        'tag_name': 'v1.9.0',
-      });
+      final info = UpdateChecker.parseRelease('1.7.0', {'tag_name': 'v1.9.0'});
       expect(info, isNotNull);
       expect(info!.apkUrl, isNull);
       expect(info.releaseUrl, contains('releases'));
-      expect(info.releaseUrl, contains('SongRenShuo/zremote'));
+      expect(info.releaseUrl, contains('lemon-casino/lremote'));
     });
   });
 
@@ -139,9 +144,9 @@ void main() {
   });
 
   group('checkLatest 三态与失败分类（v21 修）', () {
-    test('默认 API 指向本仓 SongRenShuo/zremote', () {
-      expect(kUpdateRepoSlug, 'SongRenShuo/zremote');
-      expect(kUpdateReleasesApi, contains('repos/SongRenShuo/zremote'));
+    test('默认 API 指向本仓 lemon-casino/lremote', () {
+      expect(kUpdateRepoSlug, 'lemon-casino/lremote');
+      expect(kUpdateReleasesApi, contains('repos/lemon-casino/lremote'));
       expect(kUpdateReleasesApi, isNot(contains('pjpv')));
     });
 
@@ -182,7 +187,10 @@ void main() {
     });
 
     test('403 限流 → failed(rateLimited)（Dio badResponse 路径）', () async {
-      final adapter = _FakeAdapter(status: 403, body: const {'message': 'rate'});
+      final adapter = _FakeAdapter(
+        status: 403,
+        body: const {'message': 'rate'},
+      );
       final result = await UpdateChecker(
         client: _dio(adapter),
         currentVersion: '2.0.1',
@@ -194,9 +202,8 @@ void main() {
     });
 
     test('非 2xx（Dio 放行状态码）→ failed(httpError) 带状态码', () async {
-      final dio = Dio(
-        BaseOptions(validateStatus: (_) => true),
-      )..httpClientAdapter = _FakeAdapter(status: 500, body: const {});
+      final dio = Dio(BaseOptions(validateStatus: (_) => true))
+        ..httpClientAdapter = _FakeAdapter(status: 500, body: const {});
 
       final result = await UpdateChecker(
         client: dio,
@@ -273,9 +280,7 @@ void main() {
 
     test('tag_name 版本号非法 → failed(badVersion)', () async {
       final result = await UpdateChecker(
-        client: _dio(
-          _FakeAdapter(body: const {'tag_name': 'not-a-ver'}),
-        ),
+        client: _dio(_FakeAdapter(body: const {'tag_name': 'not-a-ver'})),
         currentVersion: '2.0.1',
       ).checkLatest();
 

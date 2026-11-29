@@ -27,6 +27,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(MobileScanner), findsOneWidget);
+    expect(
+      tester
+          .widget<MobileScanner>(find.byType(MobileScanner))
+          .controller
+          ?.formats,
+      [BarcodeFormat.qrCode],
+    );
     final keyBefore = tester
         .widget<MobileScanner>(find.byType(MobileScanner))
         .key;
@@ -105,8 +112,9 @@ RemoteDevice _device(String id, String roomId) => RemoteDevice(
   createdAt: DateTime(2026),
 );
 
-BarcodeCapture _capture(String url) =>
-    BarcodeCapture(barcodes: [Barcode(rawValue: url)]);
+BarcodeCapture _capture(String url) => BarcodeCapture(
+  barcodes: [Barcode(format: BarcodeFormat.qrCode, rawValue: url)],
+);
 
 Future<void> _pumpReplace(
   WidgetTester tester,
@@ -172,7 +180,7 @@ void _replaceGroup() {
     expect(find.byType(ScannerPage), findsNothing, reason: '拒绝后收场返回');
   });
 
-  testWidgets('扫到合法新链接 → 原条目换新身份，不新增设备', (tester) async {
+  testWidgets('选取同一帧中有效的配对二维码来替换链接', (tester) async {
     final a = _device('a', 'room-aaaa');
     final b = _device('b', 'room-bbbb');
     await _pumpReplace(tester, [a, b], b);
@@ -182,8 +190,24 @@ void _replaceGroup() {
     );
 
     final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
+    final wrapped = Uri(
+      scheme: 'zrsong',
+      host: 'import',
+      queryParameters: {
+        'url': 'https://relay.example/p/room-bbbb2#c=new-invite',
+      },
+    ).toString();
     scanner.onDetect!(
-      _capture('https://relay.example/p/room-bbbb2#c=new-invite'),
+      BarcodeCapture(
+        barcodes: [
+          const Barcode(
+            format: BarcodeFormat.code128,
+            rawValue: 'https://relay.example/p/other-room#c=new-invite',
+          ),
+          const Barcode(format: BarcodeFormat.qrCode, rawValue: 'unrelated'),
+          Barcode(format: BarcodeFormat.qrCode, rawValue: wrapped),
+        ],
+      ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));

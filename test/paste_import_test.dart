@@ -8,6 +8,7 @@ import 'package:zremote/models/device.dart';
 import 'package:zremote/state/keepalive.dart';
 import 'package:zremote/state/session_pool.dart';
 import 'package:zremote/ui/manage_page.dart';
+import 'package:zremote/ui/tactile_button.dart';
 
 class _FakeDeviceListNotifier extends DeviceListNotifier {
   _FakeDeviceListNotifier(this.initial);
@@ -74,6 +75,27 @@ void main() {
 
   tearDown(() => messenger.setMockMethodCallHandler(storage, null));
 
+  testWidgets('LLink 空设备页只显示配对入口', (tester) async {
+    await _pumpManage(tester, []);
+    await tester.pumpAndSettle();
+
+    final title = tester.widget<Text>(
+      find.byKey(const Key('manage-brand-title')),
+    );
+    expect(title.data, 'LLink');
+    expect(
+      find.widgetWithText(TactileButton, _l10n.importScanLabel),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(TactileButton, _l10n.importPasteTooltip),
+      findsOneWidget,
+    );
+    for (final label in ['登录账号', '账号库', '活动自动领取']) {
+      expect(find.textContaining(label), findsNothing);
+    }
+  });
+
   testWidgets('旧版和无效链接显示导入失败', (tester) async {
     await _pumpManage(tester, [_device('testdup831')]);
     await tester.pumpAndSettle();
@@ -133,8 +155,14 @@ void main() {
     expect(find.text(_l10n.pasteCharCount(0, 512)), findsOneWidget);
   });
 
-  testWidgets('从剪贴板填入配对链接并保存新房间', (tester) async {
-    const url = 'https://relay.example/p/clipboard-room#c=clipboard-capability';
+  testWidgets('从剪贴板填入应用深链并保存新房间', (tester) async {
+    final url = Uri(
+      scheme: 'zrsong',
+      host: 'import',
+      queryParameters: {
+        'url': 'https://relay.example/p/clipboard-room#c=clipboard-capability',
+      },
+    ).toString();
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.getData') return {'text': url};
       return null;

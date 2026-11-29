@@ -1,5 +1,5 @@
 name: zremote
-description: "LCode mobile remote control via LCode Worker."
+description: "LLink mobile companion for LCode Worker remote control."
 publish_to: 'none'
 
 version: 3.0.0+20

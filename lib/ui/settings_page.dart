@@ -268,7 +268,6 @@ class _TileRow extends StatelessWidget {
   }
 }
 
-/// 账号区登录入口（nodevice-a）：不依赖设备即可登录，凭据入账号库。
 class _LanguageTile extends ConsumerWidget {
   const _LanguageTile();
 
@@ -561,9 +560,6 @@ class _BatteryTile extends ConsumerStatefulWidget {
   ConsumerState<_BatteryTile> createState() => _BatteryTileState();
 }
 
-/// 全局自动领取总开关（20261117-1230 R1 单层语义）：
-/// 一键开启/关闭所有设备的自动领取（设备内单独设置过的除外），并作为
-/// 新加入设备的默认值。0 设备也可操作（L27 判据）。
 class _BatteryTileState extends ConsumerState<_BatteryTile> {
   bool? _ignored;
   bool _blocked = false;
@@ -894,17 +890,11 @@ class _UpdateTileState extends ConsumerState<_UpdateTile> {
   }
 }
 
-/// 高级区（P3-7）：WebView 桌面 UA 覆写实验开关。
+/// 显示当前版本和发布仓库。
 class _VersionFooter extends StatelessWidget {
   const _VersionFooter();
 
   static final _info = PackageInfo.fromPlatform();
-
-  /// 官方（上游）开源仓库：尊重原作者，入口与文案都指向上游。
-  static const _officialRepoUrl = 'https://github.com/pjpv/zremote';
-
-  /// 当前仓库（本 Fork）：二次构建的发布与源码地址。
-  static const _currentRepoUrl = 'https://github.com/SongRenShuo/zremote';
 
   Future<void> _open(String url) async {
     try {
@@ -953,47 +943,7 @@ class _VersionFooter extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 InkWell(
-                  onTap: () => _open(_officialRepoUrl),
-                  customBorder: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.verified_outlined,
-                          size: 13,
-                          color: context.zt.accent,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          '${AppLocalizations.of(context)!.repoPrefix}: '
-                          'github.com/pjpv/zremote',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.3,
-                            color: context.zt.accent,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Icon(
-                          Icons.open_in_new_outlined,
-                          size: 12,
-                          color: context.zt.accent,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                InkWell(
-                  onTap: () => _open(_currentRepoUrl),
+                  onTap: () => _open(kUpdateRepoUrl),
                   customBorder: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(8),
                   ),
@@ -1012,8 +962,8 @@ class _VersionFooter extends StatelessWidget {
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          '${AppLocalizations.of(context)!.currentRepoPrefix}: '
-                          'github.com/SongRenShuo/zremote',
+                          '${l10n.currentRepoPrefix}: '
+                          'github.com/$kUpdateRepoSlug',
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,

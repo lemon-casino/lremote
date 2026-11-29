@@ -1,8 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'link_builder.dart';
-
 /// 深链导入（P4-1，开发计划 20261115-0901）。
 ///
 /// 原生侧（MainActivity）把 VIEW intent 的 dataString 经
@@ -44,33 +42,4 @@ class DeepLinkService {
   /// 仅测试用：清空 listen 注册的回调。
   @visibleForTesting
   static void resetListenersForTest() => _listeners.clear();
-}
-
-/// Extracts a valid LCode invitation without changing its fragment.
-String? extractRemoteLink(String raw) {
-  final trimmed = raw.trim();
-  final uri = Uri.tryParse(trimmed);
-  if (uri == null) return null;
-
-  if (uri.scheme == 'https') {
-    return LinkBuilder.parse(trimmed) == null ? null : trimmed;
-  }
-  if (uri.scheme != 'zrsong' ||
-      uri.host != 'import' ||
-      uri.path.isNotEmpty ||
-      uri.authority.contains('@') ||
-      uri.hasPort ||
-      uri.hasFragment) {
-    return null;
-  }
-  try {
-    final targets = uri.queryParametersAll['url'];
-    if (targets == null || targets.length != 1) return null;
-    final target = targets.single.trim();
-    return LinkBuilder.parse(target) == null ? null : target;
-  } on FormatException {
-    return null;
-  } on ArgumentError {
-    return null;
-  }
 }

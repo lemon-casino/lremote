@@ -54,6 +54,7 @@ class ManagePage extends ConsumerWidget {
                     const SizedBox(width: 10),
                     Text(
                       l10n.appName,
+                      key: const Key('manage-brand-title'),
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -1906,8 +1907,8 @@ class ScannerPage extends ConsumerStatefulWidget {
 
 class _ScannerPageState extends ConsumerState<ScannerPage>
     with WidgetsBindingObserver {
-  String? _lastCode;
-  DateTime _lastAccept = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _formats = [BarcodeFormat.qrCode];
+  DateTime? _lastInvalidNotice;
   bool _navigating = false;
   bool _torchOn = false;
 
@@ -1933,7 +1934,7 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _controller = MobileScannerController();
+    _controller = MobileScannerController(formats: _formats);
   }
 
   @override
@@ -1953,7 +1954,7 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
           _permDenied = false;
           setState(() {
             _scannerGeneration++;
-            _controller = MobileScannerController();
+            _controller = MobileScannerController(formats: _formats);
           });
           _guarded(controller.dispose);
         } else {
@@ -2074,23 +2075,29 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
   }
 
   Future<void> _onDetect(BarcodeCapture capture) async {
-    if (_navigating) return;
-    final barcodes = capture.barcodes;
-    if (barcodes.isEmpty) return;
-    final code = barcodes.first.rawValue;
-    if (code == null || code.isEmpty) return;
-    final now = DateTime.now();
-    if (code == _lastCode && now.difference(_lastAccept).inSeconds < 2) return;
-    _lastCode = code;
-    _lastAccept = now;
-
-    final device = LinkBuilder.parse(code);
+    if (!mounted || _navigating) return;
+    RemoteDevice? device;
+    var sawQrCode = false;
+    for (final barcode in capture.barcodes) {
+      if (barcode.format != BarcodeFormat.qrCode) continue;
+      final value = barcode.rawValue;
+      if (value == null || value.isEmpty) continue;
+      sawQrCode = true;
+      device = LinkBuilder.parse(value);
+      if (device != null) break;
+    }
     if (device == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context)!.invalidQr)),
-        );
+      if (!sawQrCode) return;
+      final now = DateTime.now();
+      final lastNotice = _lastInvalidNotice;
+      if (lastNotice != null &&
+          now.difference(lastNotice) < const Duration(seconds: 2)) {
+        return;
       }
+      _lastInvalidNotice = now;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.invalidQr)),
+      );
       return;
     }
 

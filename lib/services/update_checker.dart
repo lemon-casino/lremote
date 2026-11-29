@@ -1,7 +1,8 @@
 import 'package:dio/dio.dart';
 
-/// 上游仓库（本仓即 pjpv/zremote 的 fork，Releases 以本仓为准）。
-const kUpdateRepoSlug = 'SongRenShuo/zremote';
+/// LLink 的源码与安装包发布仓库。
+const kUpdateRepoSlug = 'lemon-casino/lremote';
+const kUpdateRepoUrl = 'https://github.com/$kUpdateRepoSlug';
 
 /// 默认 Releases/latest API。
 const kUpdateReleasesApi =
@@ -46,8 +47,8 @@ class UpdateCheckResult {
 
   const UpdateCheckResult.failed(this.reason, {this.statusCode})
     : status = UpdateCheckStatus.failed,
-       currentVersion = null,
-       update = null;
+      currentVersion = null,
+      update = null;
 
   final UpdateCheckStatus status;
 
@@ -197,9 +198,7 @@ class UpdateChecker {
     return UpdateInfo(
       currentVersion: cur,
       latestVersion: latest,
-      releaseUrl: url is String
-          ? url
-          : 'https://github.com/$kUpdateRepoSlug/releases',
+      releaseUrl: url is String ? url : '$kUpdateRepoUrl/releases',
       apkUrl: apk,
     );
   }

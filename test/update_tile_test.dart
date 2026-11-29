@@ -47,21 +47,18 @@ class _StubAdapter implements HttpClientAdapter {
 }
 
 ResponseBody _release(String tag) => ResponseBody.fromString(
-      jsonEncode({
-        'tag_name': tag,
-        'html_url': 'https://github.com/SongRenShuo/zremote/releases/tag/$tag',
-        'assets': const [
-          {
-            'name': 'app-release.apk',
-            'browser_download_url': 'https://x/apk',
-          },
-        ],
-      }),
-      200,
-      headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
-      },
-    );
+  jsonEncode({
+    'tag_name': tag,
+    'html_url': 'https://github.com/lemon-casino/lremote/releases/tag/$tag',
+    'assets': const [
+      {'name': 'app-release.apk', 'browser_download_url': 'https://x/apk'},
+    ],
+  }),
+  200,
+  headers: {
+    Headers.contentTypeHeader: [Headers.jsonContentType],
+  },
+);
 
 ResponseBody _status(int code, [Map<String, dynamic> body = const {}]) =>
     ResponseBody.fromString(
@@ -119,7 +116,7 @@ void main() {
 
   setUp(() {
     PackageInfo.setMockInitialValues(
-      appName: 'LCode',
+      appName: 'LLink',
       packageName: 'cn.song.zremote',
       version: '2.0.1',
       buildNumber: '9',
@@ -147,39 +144,47 @@ void main() {
 
       final zh = load('app_zh.arb');
       final en = load('app_en.arb');
-      Iterable<String> keys(Map<String, dynamic> arb) => arb.keys
-          .where((k) => k.startsWith('settingsUpdate') && !k.startsWith('@'));
+      Iterable<String> keys(Map<String, dynamic> arb) => arb.keys.where(
+        (k) => k.startsWith('settingsUpdate') && !k.startsWith('@'),
+      );
 
       final zhKeys = keys(zh).toSet();
       final enKeys = keys(en).toSet();
       expect(zhKeys, isNotEmpty);
-      expect(zhKeys.difference(enKeys), isEmpty,
-          reason: 'zh 有而 en 缺: ${zhKeys.difference(enKeys)}');
-      expect(enKeys.difference(zhKeys), isEmpty,
-          reason: 'en 有而 zh 缺: ${enKeys.difference(zhKeys)}');
+      expect(
+        zhKeys.difference(enKeys),
+        isEmpty,
+        reason: 'zh 有而 en 缺: ${zhKeys.difference(enKeys)}',
+      );
+      expect(
+        enKeys.difference(zhKeys),
+        isEmpty,
+        reason: 'en 有而 zh 缺: ${enKeys.difference(zhKeys)}',
+      );
       // 反向验证：确实存在新键（防止断言空绿）。
-      expect(zhKeys, containsAll(<String>[
-        'settingsUpdateUpToDate',
-        'settingsUpdateFailed',
-        'settingsUpdateRetry',
-        'settingsUpdateReasonTimeout',
-        'settingsUpdateReasonRateLimited',
-        'settingsUpdateReasonHttpError',
-        'settingsUpdateReasonBadJson',
-        'settingsUpdateReasonBadVersion',
-      ]));
+      expect(
+        zhKeys,
+        containsAll(<String>[
+          'settingsUpdateUpToDate',
+          'settingsUpdateFailed',
+          'settingsUpdateRetry',
+          'settingsUpdateReasonTimeout',
+          'settingsUpdateReasonRateLimited',
+          'settingsUpdateReasonHttpError',
+          'settingsUpdateReasonBadJson',
+          'settingsUpdateReasonBadVersion',
+        ]),
+      );
     });
   });
 
   group('_UpdateTile 四态（v21 修）', () {
     testWidgets('已是最新：副标题 + SnackBar 明示，不再回落旧句', (tester) async {
-      final adapter = _StubAdapter()
-        ..responder = () => _release('v2.0.1');
-      updateCheckerFactory = ({required currentVersion}) =>
-          UpdateChecker(
-            client: Dio()..httpClientAdapter = adapter,
-            currentVersion: currentVersion,
-          );
+      final adapter = _StubAdapter()..responder = () => _release('v2.0.1');
+      updateCheckerFactory = ({required currentVersion}) => UpdateChecker(
+        client: Dio()..httpClientAdapter = adapter,
+        currentVersion: currentVersion,
+      );
 
       await _pumpSettings(tester);
       await _revealUpdateTile(tester);
@@ -196,19 +201,17 @@ void main() {
     });
 
     testWidgets('有新版本：副标题 + 查看发布页 + 跳转发布 URL', (tester) async {
-      final adapter = _StubAdapter()
-        ..responder = () => _release('v2.1.0');
-      updateCheckerFactory = ({required currentVersion}) =>
-          UpdateChecker(
-            client: Dio()..httpClientAdapter = adapter,
-            currentVersion: currentVersion,
-          );
+      final adapter = _StubAdapter()..responder = () => _release('v2.1.0');
+      updateCheckerFactory = ({required currentVersion}) => UpdateChecker(
+        client: Dio()..httpClientAdapter = adapter,
+        currentVersion: currentVersion,
+      );
       final launches = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(urlLauncherChannel, (call) async {
-        launches.add(call);
-        return true;
-      });
+            launches.add(call);
+            return true;
+          });
 
       await _pumpSettings(tester);
       await _revealUpdateTile(tester);
@@ -223,7 +226,7 @@ void main() {
       expect(launches, hasLength(1));
       expect(
         launches.single.arguments['url'],
-        contains('SongRenShuo/zremote/releases/tag/v2.1.0'),
+        contains('lemon-casino/lremote/releases/tag/v2.1.0'),
       );
       expect(tester.takeException(), isNull);
     });
@@ -231,11 +234,10 @@ void main() {
     testWidgets('检查失败：SnackBar 带原因 + 重试可用（403 限流）', (tester) async {
       final adapter = _StubAdapter()
         ..responder = () => _status(403, const {'message': 'rate limit'});
-      updateCheckerFactory = ({required currentVersion}) =>
-          UpdateChecker(
-            client: Dio()..httpClientAdapter = adapter,
-            currentVersion: currentVersion,
-          );
+      updateCheckerFactory = ({required currentVersion}) => UpdateChecker(
+        client: Dio()..httpClientAdapter = adapter,
+        currentVersion: currentVersion,
+      );
 
       await _pumpSettings(tester);
       await _revealUpdateTile(tester);
@@ -260,17 +262,16 @@ void main() {
     testWidgets('坏 JSON 失败原因可读（非网络泛化）', (tester) async {
       final adapter = _StubAdapter()
         ..responder = () => ResponseBody.fromString(
-              '<html>oops</html>',
-              200,
-              headers: {
-                Headers.contentTypeHeader: [Headers.jsonContentType],
-              },
-            );
-      updateCheckerFactory = ({required currentVersion}) =>
-          UpdateChecker(
-            client: Dio()..httpClientAdapter = adapter,
-            currentVersion: currentVersion,
-          );
+          '<html>oops</html>',
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      updateCheckerFactory = ({required currentVersion}) => UpdateChecker(
+        client: Dio()..httpClientAdapter = adapter,
+        currentVersion: currentVersion,
+      );
 
       await _pumpSettings(tester);
       await _revealUpdateTile(tester);
@@ -283,11 +284,10 @@ void main() {
 
     testWidgets('连点防重入：检查中只发一次请求', (tester) async {
       final adapter = _StubAdapter(); // 闸门模式：fetch 挂起
-      updateCheckerFactory = ({required currentVersion}) =>
-          UpdateChecker(
-            client: Dio()..httpClientAdapter = adapter,
-            currentVersion: currentVersion,
-          );
+      updateCheckerFactory = ({required currentVersion}) => UpdateChecker(
+        client: Dio()..httpClientAdapter = adapter,
+        currentVersion: currentVersion,
+      );
 
       await _pumpSettings(tester);
       await _revealUpdateTile(tester);
@@ -312,11 +312,10 @@ void main() {
 
     testWidgets('未完成时卸载不崩（setState/mounted 守卫）', (tester) async {
       final adapter = _StubAdapter();
-      updateCheckerFactory = ({required currentVersion}) =>
-          UpdateChecker(
-            client: Dio()..httpClientAdapter = adapter,
-            currentVersion: currentVersion,
-          );
+      updateCheckerFactory = ({required currentVersion}) => UpdateChecker(
+        client: Dio()..httpClientAdapter = adapter,
+        currentVersion: currentVersion,
+      );
 
       await _pumpSettings(tester);
       await _revealUpdateTile(tester);

@@ -7,7 +7,7 @@ import { ZRemoteKeepAliveChannel } from '../plugins/ZRemoteKeepAliveChannel';
 import { ZRemoteAppSettingsChannel } from '../plugins/ZRemoteAppSettingsChannel';
 
 /**
- * LCode 鸿蒙入口 Ability。
+ * LLink 鸿蒙入口 Ability。
  *
  * 注册三条手写 MethodChannel（对齐 Android MainActivity 语义）：
  * - zremote/deeplink：冷启动 want.uri / onNewWant 热启动链接；

@@ -1,7 +1,7 @@
 {
   "app": {
     "bundleName": "cn.song.zremote",
-    "vendor": "LCode",
+    "vendor": "LLink",
     "versionCode": 20,
     "versionName": "3.0.0",
     "icon": "$media:app_icon",

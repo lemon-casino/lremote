@@ -2,23 +2,23 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "LCode HarmonyOS"
+      "value": "LLink HarmonyOS"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "LCode"
+      "value": "LLink"
     },
     {
       "name": "EntryAbility_label",
-      "value": "LCode"
+      "value": "LLink"
     },
     {
       "name": "permission_camera_reason",
-      "value": "用于扫码导入设备"
+      "value": "LLink 使用相机扫描 LCode 配对二维码"
     },
     {
       "name": "permission_keep_background_reason",
-      "value": "保持会话监控与事件通知在后台持续运行"
+      "value": "系统允许时保持 LLink 在后台运行"
     }
   ]
 }

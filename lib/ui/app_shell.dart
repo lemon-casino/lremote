@@ -51,8 +51,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   Future<void> _handleDeepLink(String raw) async {
     if (!mounted || _handlingDeepLink) return;
-    final link = extractRemoteLink(raw);
-    final device = link == null ? null : LinkBuilder.parse(link);
+    final device = LinkBuilder.parse(raw);
     if (device == null) {
       _shellSnack((l10n) => l10n.deepLinkInvalid);
       return;

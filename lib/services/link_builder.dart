@@ -5,17 +5,23 @@ import '../models/device.dart';
 class LinkBuilder {
   static final _roomPath = RegExp(r'^/p/([A-Za-z0-9_-]{8,64})/*$');
   static final _token = RegExp(r'^[A-Za-z0-9_-]{8,128}$');
+  static final _userInfo = RegExp(r'^[^:]+://[^/?#]*@');
 
   static RemoteDevice? parse(String input, {String? id, DateTime? now}) {
-    final uri = Uri.tryParse(input.trim());
+    var source = input.trim();
+    var uri = Uri.tryParse(source);
+    if (uri != null && uri.scheme == 'zrsong') {
+      if (_userInfo.hasMatch(source)) return null;
+      final target = _unwrapImportUri(uri);
+      if (target == null) return null;
+      source = target;
+      uri = Uri.tryParse(source);
+    }
     if (uri == null ||
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
         uri.authority.contains('@') ||
-        RegExp(
-          r'^https://[^/?#]*@',
-          caseSensitive: false,
-        ).hasMatch(input.trim()) ||
+        _userInfo.hasMatch(source) ||
         uri.hasQuery) {
       return null;
     }
@@ -57,6 +63,25 @@ class LinkBuilder {
       label: '',
       createdAt: now ?? DateTime.now(),
     );
+  }
+
+  static String? _unwrapImportUri(Uri uri) {
+    if (uri.host != 'import' ||
+        uri.path.isNotEmpty ||
+        uri.authority.contains('@') ||
+        uri.hasPort ||
+        uri.hasFragment) {
+      return null;
+    }
+    try {
+      final targets = uri.queryParametersAll['url'];
+      if (targets == null || targets.length != 1) return null;
+      return targets.single.trim();
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
   }
 
   static Uri buildUrl(RemoteDevice device) {
