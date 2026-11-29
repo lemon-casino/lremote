@@ -184,7 +184,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-/// 宽屏左栏保留设备切换、设置和扫码入口。
+/// 宽屏左栏提供设备切换、设置和添加设备入口。
 class _WideDeviceRail extends ConsumerWidget {
   const _WideDeviceRail({
     required this.devices,
@@ -220,7 +220,7 @@ class _WideDeviceRail extends ConsumerWidget {
               ),
               const Spacer(),
               IconButton(
-                tooltip: l10n.pairedHostsSection(devices.length),
+                tooltip: l10n.manageTitle,
                 onPressed: () =>
                     ref.read(activeTabProvider.notifier).set(devices.length),
                 icon: Icon(Icons.devices, color: context.zt.textLo),
@@ -255,6 +255,7 @@ class _WideDeviceRail extends ConsumerWidget {
                   itemBuilder: (context, i) {
                     final d = devices[i];
                     final isActive = d.id == activeId;
+                    final status = statuses[d.id];
                     return InkWell(
                       onTap: () => onPick(d.id),
                       child: Container(
@@ -277,22 +278,34 @@ class _WideDeviceRail extends ConsumerWidget {
                         ),
                         child: Row(
                           children: [
-                            StatusLed(status: statuses[d.id], size: 7),
+                            StatusLed(status: status, size: 7),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                d.displayName(l10n),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: isActive
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  color: isActive
-                                      ? context.zt.accent
-                                      : context.zt.textHi,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    d.displayName(l10n),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: isActive
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: isActive
+                                          ? context.zt.accent
+                                          : context.zt.textHi,
+                                    ),
+                                  ),
+                                  Text(
+                                    deviceStatusLabel(status, l10n),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: context.zt.textLo,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -309,14 +322,10 @@ class _WideDeviceRail extends ConsumerWidget {
             children: [
               Expanded(
                 child: TextButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      fullscreenDialog: true,
-                      builder: (_) => const ScannerPage(),
-                    ),
-                  ),
-                  icon: const Icon(Icons.qr_code_scanner, size: 16),
-                  label: Text(l10n.importScanLabel),
+                  key: const Key('rail-add-device'),
+                  onPressed: () => ManagePage.showImportOptions(context, ref),
+                  icon: const Icon(Icons.add, size: 16),
+                  label: Text(l10n.addDeviceCardTitle),
                 ),
               ),
             ],

@@ -4,15 +4,19 @@ import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../l10n/app_localizations.dart';
 import '../models/device.dart';
 import '../models/device_label.dart';
 import '../services/platform_caps.dart';
+import '../services/worker_connection.dart';
+import '../services/worker_toolbox.dart';
 import '../services/worker_webview.dart';
 import '../state/session_pool.dart';
 import '../state/session_status.dart';
 import 'haptics.dart';
+import 'worker_toolbox_sheet.dart';
 
 final _documentStartSupported = FutureProvider<bool>((ref) async {
   if (PlatformCaps.isIOS || PlatformCaps.isOhos) return true;
@@ -41,10 +45,14 @@ class _SessionViewState extends ConsumerState<SessionView> {
   InAppWebViewController? _controller;
   SessionStatus _status = SessionStatus.loading;
   Timer? _pairingProbe;
+  Timer? _connectionProbe;
+  int _documentGeneration = 0;
+  bool _checkingConnection = false;
   int _webViewKey = 0;
   bool _opened = false;
   bool _probing = false;
   bool _retryUsed = false;
+  bool _toolboxOpen = false;
 
   @override
   void initState() {
@@ -67,6 +75,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
       _room = WorkerWebView.forDevice(device);
       _controller = null;
       _stopProbe();
+      _stopConnectionProbe();
       _retryUsed = false;
       _status = SessionStatus.loading;
       _webViewKey++;
@@ -76,6 +85,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
   @override
   void dispose() {
     _stopProbe();
+    _stopConnectionProbe();
     super.dispose();
   }
 
@@ -96,12 +106,14 @@ class _SessionViewState extends ConsumerState<SessionView> {
   void _loadStarted(InAppWebViewController controller) {
     if (!_isCurrent(controller)) return;
     _stopProbe();
+    _stopConnectionProbe();
     _report(SessionStatus.loading);
   }
 
   void _loadFailed(InAppWebViewController controller) {
     if (!_isCurrent(controller)) return;
     _stopProbe();
+    _stopConnectionProbe();
     _report(SessionStatus.error);
   }
 
@@ -121,6 +133,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
         return;
       }
       _report(SessionStatus.ready);
+      _startConnectionProbe(controller);
       if (widget.device.capability != null) {
         _stopProbe();
         _pairingProbe = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -130,6 +143,55 @@ class _SessionViewState extends ConsumerState<SessionView> {
       }
     } catch (_) {
       _loadFailed(controller);
+    }
+  }
+
+  void _stopConnectionProbe() {
+    _documentGeneration++;
+    _connectionProbe?.cancel();
+    _connectionProbe = null;
+  }
+
+  void _startConnectionProbe(InAppWebViewController controller) {
+    _stopConnectionProbe();
+    final generation = _documentGeneration;
+    _connectionProbe = Timer.periodic(const Duration(seconds: 2), (_) {
+      unawaited(_checkConnection(controller, generation));
+    });
+    unawaited(_checkConnection(controller, generation));
+  }
+
+  Future<void> _checkConnection(
+    InAppWebViewController controller,
+    int generation,
+  ) async {
+    if (_checkingConnection ||
+        !_isCurrent(controller) ||
+        generation != _documentGeneration) {
+      return;
+    }
+
+    _checkingConnection = true;
+    try {
+      final state = await controller
+          .evaluateJavascript(source: WorkerConnection.readState)
+          .timeout(const Duration(seconds: 2));
+      if (!_isCurrent(controller) || generation != _documentGeneration) return;
+      final status = switch (state) {
+        'online' => SessionStatus.online,
+        'offline' => SessionStatus.offline,
+        'connecting' => SessionStatus.ready,
+        _ => null,
+      };
+      if (status != null) {
+        ref
+            .read(sessionStatusProvider.notifier)
+            .report(widget.device.id, status);
+      }
+    } catch (_) {
+      // During page transitions the JavaScript context can disappear.
+    } finally {
+      _checkingConnection = false;
     }
   }
 
@@ -181,6 +243,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
       return;
     }
     _stopProbe();
+    _stopConnectionProbe();
     _report(SessionStatus.loading);
     unawaited(_reload(controller));
   }
@@ -212,6 +275,138 @@ class _SessionViewState extends ConsumerState<SessionView> {
     }
   }
 
+  Future<void> _openToolbox() async {
+    if (_toolboxOpen) return;
+    _toolboxOpen = true;
+    ZrHaptics.tap();
+
+    final controller = _controller;
+    final room = _room;
+    try {
+      final tools = await _availableTools(controller, room);
+      if (!mounted) return;
+      final selected = await showWorkerToolbox(
+        context: context,
+        tools: [...tools, WorkerTool.diagnostics],
+      );
+      if (!mounted || selected == null) return;
+      if (selected == WorkerTool.diagnostics) {
+        await _showDiagnostics();
+      } else if (controller == null ||
+          room == null ||
+          !await _openWebTool(controller, room, selected)) {
+        if (!mounted) return;
+        final l10n = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.workerToolboxOpenFailed)));
+      }
+    } finally {
+      _toolboxOpen = false;
+    }
+  }
+
+  Future<List<WorkerTool>> _availableTools(
+    InAppWebViewController? controller,
+    WorkerWebView? room,
+  ) async {
+    if (controller == null || room == null || _status != SessionStatus.ready) {
+      return const [];
+    }
+
+    try {
+      final result = await controller
+          .evaluateJavascript(source: WorkerToolbox.probeScript(room))
+          .timeout(const Duration(seconds: 2));
+      if (!_isCurrent(controller) || !identical(room, _room)) return const [];
+      return WorkerToolbox.parseAvailable(result);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<bool> _openWebTool(
+    InAppWebViewController controller,
+    WorkerWebView room,
+    WorkerTool tool,
+  ) async {
+    if (!_isCurrent(controller) ||
+        !identical(room, _room) ||
+        _status != SessionStatus.ready) {
+      return false;
+    }
+
+    try {
+      final result = await controller
+          .callAsyncJavaScript(
+            functionBody:
+                'return await ${WorkerToolbox.openScript(room, tool)};',
+          )
+          .timeout(const Duration(seconds: 9));
+      return _isCurrent(controller) &&
+          identical(room, _room) &&
+          result?.error == null &&
+          result?.value == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _showDiagnostics() async {
+    final l10n = AppLocalizations.of(context)!;
+    final supported = ref.read(_documentStartSupported).asData?.value;
+    final session =
+        ref.read(sessionStatusProvider)[widget.device.id] ?? _status;
+    final status = switch ((_room, supported, session)) {
+      (null, _, _) => l10n.statusError,
+      (_, false, _) => l10n.workerWebViewUnsupported,
+      (_, _, SessionStatus.loading) => l10n.statusConnecting,
+      (_, _, SessionStatus.ready) => l10n.statusLive,
+      (_, _, SessionStatus.online) => l10n.chipOnline,
+      (_, _, SessionStatus.offline) => l10n.chipOffline,
+      (_, _, SessionStatus.error) => l10n.statusError,
+    };
+    final origin = _room?.url.origin;
+    final appVersion = PackageInfo.fromPlatform();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.workerToolDiagnostics),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(status),
+            const SizedBox(height: 8),
+            Text(l10n.roomIdShort(widget.device.roomIdSuffix)),
+            if (origin != null) SelectableText(origin),
+            FutureBuilder<PackageInfo>(
+              future: appVersion,
+              builder: (context, snapshot) {
+                final info = snapshot.data;
+                if (info == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    '${l10n.appName} ${l10n.aboutVersionValue(info.version, info.buildNumber)}',
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(
+              MaterialLocalizations.of(dialogContext).closeButtonLabel,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildWebView(WorkerWebView room) {
     final viewKey = _webViewKey;
     return InAppWebView(
@@ -220,6 +415,12 @@ class _SessionViewState extends ConsumerState<SessionView> {
       initialUserScripts: UnmodifiableListView([
         UserScript(
           source: room.storageScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: true,
+          allowedOriginRules: {room.url.origin},
+        ),
+        UserScript(
+          source: WorkerConnection.scriptFor(room),
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
           forMainFrameOnly: true,
           allowedOriginRules: {room.url.origin},
@@ -291,6 +492,12 @@ class _SessionViewState extends ConsumerState<SessionView> {
           ),
           title: Text(widget.device.displayName(l10n)),
           actions: [
+            IconButton(
+              key: const Key('session-toolbox'),
+              icon: const Icon(Icons.grid_view_rounded),
+              tooltip: l10n.workerToolboxTitle,
+              onPressed: _openToolbox,
+            ),
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: l10n.refreshTooltip,

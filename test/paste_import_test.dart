@@ -7,7 +7,10 @@ import 'package:zremote/l10n/app_localizations.dart';
 import 'package:zremote/models/device.dart';
 import 'package:zremote/state/keepalive.dart';
 import 'package:zremote/state/session_pool.dart';
+import 'package:zremote/state/session_status.dart';
+import 'package:zremote/ui/app_shell.dart';
 import 'package:zremote/ui/manage_page.dart';
+import 'package:zremote/ui/settings_page.dart';
 import 'package:zremote/ui/tactile_button.dart';
 
 class _FakeDeviceListNotifier extends DeviceListNotifier {
@@ -32,7 +35,11 @@ RemoteDevice _device(String room) => RemoteDevice(
   createdAt: DateTime(2026, 1, 1),
 );
 
-Future<void> _pumpManage(WidgetTester tester, List<RemoteDevice> devices) {
+Future<void> _pumpManage(
+  WidgetTester tester,
+  List<RemoteDevice> devices, {
+  Widget home = const ManagePage(),
+}) {
   return tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -43,7 +50,7 @@ Future<void> _pumpManage(WidgetTester tester, List<RemoteDevice> devices) {
         locale: const Locale('zh'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const ManagePage(),
+        home: home,
       ),
     ),
   );
@@ -52,7 +59,7 @@ Future<void> _pumpManage(WidgetTester tester, List<RemoteDevice> devices) {
 final _l10n = lookupAppLocalizations(const Locale('zh'));
 
 Future<void> _openPaste(WidgetTester tester) async {
-  await tester.tap(find.byTooltip(_l10n.importScanLabel));
+  await tester.tap(find.byTooltip(_l10n.addDeviceCardTitle));
   await tester.pumpAndSettle();
   await tester.tap(find.text(_l10n.importPasteTooltip));
   await tester.pumpAndSettle();
@@ -65,15 +72,20 @@ Future<void> _submitPaste(WidgetTester tester) async {
 
 void main() {
   const storage = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  const keepalive = MethodChannel('zremote/keepalive');
   final messenger =
       TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     messenger.setMockMethodCallHandler(storage, (_) async => null);
+    messenger.setMockMethodCallHandler(keepalive, (_) async => false);
   });
 
-  tearDown(() => messenger.setMockMethodCallHandler(storage, null));
+  tearDown(() {
+    messenger.setMockMethodCallHandler(storage, null);
+    messenger.setMockMethodCallHandler(keepalive, null);
+  });
 
   testWidgets('LLink 空设备页只显示配对入口', (tester) async {
     await _pumpManage(tester, []);
@@ -83,6 +95,7 @@ void main() {
       find.byKey(const Key('manage-brand-title')),
     );
     expect(title.data, 'LLink');
+    expect(find.text('设备库'), findsOneWidget);
     expect(
       find.widgetWithText(TactileButton, _l10n.importScanLabel),
       findsOneWidget,
@@ -94,6 +107,92 @@ void main() {
     for (final label in ['登录账号', '账号库', '活动自动领取']) {
       expect(find.textContaining(label), findsNothing);
     }
+  });
+
+  testWidgets('宽屏添加新设备提供扫码和粘贴两个入口', (tester) async {
+    await _pumpManage(tester, [_device('wide-room')], home: const AppShell());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('rail-add-device')));
+    await tester.pumpAndSettle();
+
+    final options = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(ListTile),
+    );
+    expect(options, findsNWidgets(2));
+    expect(
+      find.widgetWithText(ListTile, _l10n.importScanLabel),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(ListTile, _l10n.importPasteTooltip),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('设置的设备分组可从会话返回设备库', (tester) async {
+    await _pumpManage(tester, [
+      _device('settings-room'),
+    ], home: const AppShell());
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AppShell)),
+    );
+    expect(container.read(activeTabProvider), 0);
+
+    await tester.tap(find.byTooltip(_l10n.settingsEntryTitle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final settings = find.byType(SettingsPage);
+    final library = find.descendant(of: settings, matching: find.text('设备库'));
+    await tester.scrollUntilVisible(
+      library,
+      100,
+      scrollable: find.descendant(
+        of: settings,
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(find.text('设备'), findsOneWidget);
+    await tester.tap(library);
+    await tester.pumpAndSettle();
+
+    expect(container.read(activeTabProvider), 1);
+    expect(find.text('设备库'), findsOneWidget);
+  });
+
+  testWidgets('设备库在线计数只包含已建立远控连接的设备', (tester) async {
+    final online = _device('online-room');
+    final offline = _device('offline-room');
+    final ready = _device('ready-room');
+    final unknown = _device('unknown-room');
+    await _pumpManage(tester, [online, offline, ready, unknown]);
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ManagePage)),
+    );
+    container.read(sessionStatusProvider.notifier)
+      ..report(online.id, SessionStatus.online)
+      ..report(offline.id, SessionStatus.offline)
+      ..report(ready.id, SessionStatus.ready);
+    await tester.pumpAndSettle();
+
+    expect(find.text('1/4'), findsOneWidget);
+    void expectDeviceStatus(RemoteDevice device, String status) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey(device.id)),
+          matching: find.text(status),
+        ),
+        findsOneWidget,
+      );
+    }
+
+    expectDeviceStatus(online, '在线');
+    expectDeviceStatus(offline, '离线');
+    expectDeviceStatus(ready, '连接中');
+    expectDeviceStatus(unknown, '状态未知');
   });
 
   testWidgets('旧版和无效链接显示导入失败', (tester) async {

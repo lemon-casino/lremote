@@ -53,9 +53,10 @@ final class ZTPalette extends ThemeExtension<ZTPalette> {
   final Color textTertiary;
 
   Color statusColor(SessionStatus? status) => switch (status) {
-    SessionStatus.ready => live,
+    SessionStatus.online => live,
+    SessionStatus.loading || SessionStatus.ready => warn,
+    SessionStatus.offline || null => textTertiary,
     SessionStatus.error => danger,
-    SessionStatus.loading || null => warn,
   };
 
   @override
@@ -337,8 +338,7 @@ abstract final class ZT {
       ),
       switchTheme: SwitchThemeData(
         trackColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) ? p.accent : null,
+          (states) => states.contains(WidgetState.selected) ? p.accent : null,
         ),
       ),
       tabBarTheme: TabBarThemeData(

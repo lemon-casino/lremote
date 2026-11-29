@@ -1,0 +1,38 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zremote/models/device.dart';
+import 'package:zremote/services/worker_connection.dart';
+import 'package:zremote/services/worker_webview.dart';
+
+void main() {
+  test(
+    'connection observer receives the origin and room without capability',
+    () {
+      final room = WorkerWebView.forDevice(
+        RemoteDevice(
+          id: 'connection-fixture',
+          baseUrl: 'https://relay.example:8443/p/example-room',
+          roomId: 'example-room',
+          capability: 'example-token',
+          label: '',
+          createdAt: DateTime.utc(2026, 11, 29),
+        ),
+      )!;
+      final script = WorkerConnection.scriptFor(room);
+      expect(script, contains(r'https:\u002f\u002frelay.example:8443'));
+      expect(script, contains(r'\u002fp\u002fexample-room'));
+      expect(script, isNot(contains('example-token')));
+      expect(script, isNot(matches(RegExp(r'(?<!:)//|/\*'))));
+      expect(WorkerConnection.readState, contains('WorkerConnectionState'));
+    },
+  );
+
+  test('the JavaScript bridge state scenarios pass in Node', () async {
+    final result = await Process.run('node', [
+      '--test',
+      'test/worker_connection.test.mjs',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+}

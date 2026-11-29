@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-enum SessionStatus { loading, ready, error }
+enum SessionStatus { loading, ready, online, offline, error }
 
 class SessionStatusNotifier extends Notifier<Map<String, SessionStatus>> {
   @override

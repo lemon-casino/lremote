@@ -90,11 +90,13 @@ void main() {
     expect(lerped.surfaceHover, ZT.light.surfaceHover);
   });
 
-  test('statusColor 三态语义双 palette 一致（决议 2 解耦后）', () {
+  test('statusColor 区分已连接、连接中、离线和错误', () {
     for (final p in [ZT.dark, ZT.light]) {
-      expect(p.statusColor(null), p.warn);
+      expect(p.statusColor(null), p.textTertiary);
       expect(p.statusColor(SessionStatus.loading), p.warn);
-      expect(p.statusColor(SessionStatus.ready), p.live);
+      expect(p.statusColor(SessionStatus.ready), p.warn);
+      expect(p.statusColor(SessionStatus.online), p.live);
+      expect(p.statusColor(SessionStatus.offline), p.textTertiary);
       expect(p.statusColor(SessionStatus.error), p.danger);
     }
   });

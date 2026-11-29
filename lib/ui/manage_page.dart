@@ -22,6 +22,7 @@ import 'inlaid_well.dart';
 import 'section_label.dart';
 import 'sheet_shell.dart';
 import 'showcase_bits.dart';
+import 'status_led.dart';
 import 'tactile_button.dart';
 import 'settings_page.dart';
 
@@ -64,8 +65,8 @@ class ManagePage extends ConsumerWidget {
                     ),
                     const Spacer(),
                     IconButton(
-                      tooltip: l10n.importScanLabel,
-                      onPressed: () => _showImportSheet(context, ref),
+                      tooltip: l10n.addDeviceCardTitle,
+                      onPressed: () => showImportOptions(context, ref),
                       icon: Icon(Icons.add, color: context.zt.textLo),
                     ),
                     const _SettingsGear(),
@@ -77,6 +78,7 @@ class ManagePage extends ConsumerWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
                 children: [
+                  SectionLabel(l10n.manageTitle),
                   if (devices.isEmpty)
                     _EmptyHint(
                       onScan: () => _openScanner(context),
@@ -85,7 +87,6 @@ class ManagePage extends ConsumerWidget {
                   else ...[
                     _TelemetryBanner(devices: devices),
                     const SizedBox(height: 12),
-                    SectionLabel(l10n.pairedHostsSection(devices.length)),
                     ReorderableListView(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
@@ -125,7 +126,9 @@ class ManagePage extends ConsumerWidget {
                           ),
                       ],
                     ),
-                    _AddDeviceCard(onTap: () => _showImportSheet(context, ref)),
+                    _AddDeviceCard(
+                      onTap: () => showImportOptions(context, ref),
+                    ),
                   ],
                 ],
               ),
@@ -136,7 +139,10 @@ class ManagePage extends ConsumerWidget {
     );
   }
 
-  Future<void> _showImportSheet(BuildContext context, WidgetRef ref) async {
+  static Future<void> showImportOptions(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final action = await showZrSheet<String>(
       context: context,
@@ -203,7 +209,7 @@ class ManagePage extends ConsumerWidget {
     }
   }
 
-  Future<void> _openScanner(BuildContext context) async {
+  static Future<void> _openScanner(BuildContext context) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         fullscreenDialog: true,
@@ -212,7 +218,10 @@ class ManagePage extends ConsumerWidget {
     );
   }
 
-  Future<void> _showPasteDialog(BuildContext context, WidgetRef ref) async {
+  static Future<void> _showPasteDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
     final l10n = AppLocalizations.of(context)!;
     final text = await showDialog<String>(
       context: context,
@@ -222,7 +231,7 @@ class ManagePage extends ConsumerWidget {
     await _importFromText(context, ref, text);
   }
 
-  Future<void> _importFromText(
+  static Future<void> _importFromText(
     BuildContext context,
     WidgetRef ref,
     String text,
@@ -992,17 +1001,17 @@ class _TelemetryBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final statuses = ref.watch(sessionStatusProvider);
-    final ready = devices
-        .where((device) => statuses[device.id] == SessionStatus.ready)
+    final online = devices
+        .where((device) => statuses[device.id] == SessionStatus.online)
         .length;
     return ZrTelemetryBanner(
       items: [
         ZrTelemetryItem(
           label: l10n.telemetryBound,
-          value: '$ready/${devices.length}',
+          value: '$online/${devices.length}',
           unit: l10n.telemetryOnlineUnit,
-          unitColor: ready > 0 ? context.zt.live : context.zt.textLo,
-          ledColor: ready > 0 ? context.zt.live : context.zt.warn,
+          unitColor: online > 0 ? context.zt.live : context.zt.textLo,
+          ledColor: online > 0 ? context.zt.live : context.zt.textTertiary,
         ),
       ],
     );
@@ -1028,14 +1037,11 @@ class _DeviceCard extends ConsumerWidget {
 
     final displayName = device.displayName(l10n);
     final platformIcon = _devicePlatformIcon(displayName);
-    final ready = status == SessionStatus.ready;
+    final online = status == SessionStatus.online;
     final pinned = device.pinned;
 
-    final (chipColor, chipLabel) = switch (status) {
-      SessionStatus.ready => (zt.live, l10n.chipOnline),
-      SessionStatus.error => (zt.danger, l10n.chipOffline),
-      SessionStatus.loading || null => (zt.warn, l10n.statusConnecting),
-    };
+    final chipColor = zt.statusColor(status);
+    final chipLabel = deviceStatusLabel(status, l10n);
 
     // P4-8：设备卡语义（TalkBack 读设备名 + 状态，长按菜单可被发现）。
     return GestureDetector(
@@ -1063,7 +1069,7 @@ class _DeviceCard extends ConsumerWidget {
                     height: 40,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(8),
-                      gradient: ready
+                      gradient: online
                           ? (isDark
                                 ? LinearGradient(
                                     begin: Alignment.topLeft,
@@ -1075,11 +1081,11 @@ class _DeviceCard extends ConsumerWidget {
                                   )
                                 : null)
                           : null,
-                      color: ready
+                      color: online
                           ? (isDark ? null : zt.accentSubtle)
                           : (isDark ? const Color(0xFF131620) : zt.field),
                       border: Border.all(
-                        color: ready
+                        color: online
                             ? zt.accentBorder.withValues(
                                 alpha: isDark ? 0.45 : 0.6,
                               )
@@ -1092,7 +1098,7 @@ class _DeviceCard extends ConsumerWidget {
                     child: Icon(
                       platformIcon,
                       size: 21,
-                      color: ready ? zt.accent : zt.textLo,
+                      color: online ? zt.accent : zt.textLo,
                     ),
                   ),
                   const SizedBox(width: 10),

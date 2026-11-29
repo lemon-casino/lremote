@@ -96,6 +96,9 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
+    final deviceCount = ref.watch(
+      deviceListProvider.select((devices) => devices.length),
+    );
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -146,9 +149,26 @@ class SettingsPage extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 16),
-            SectionLabel(l10n.settingsSectionBehavior),
-            const _CardGroup(
-              children: [_RestoreTile(), _GroupDivider(), _SoftLimitTile()],
+            SectionLabel(l10n.settingsSectionDevices),
+            _CardGroup(
+              children: [
+                _TileRow(
+                  icon: Icons.devices_outlined,
+                  title: l10n.manageTitle,
+                  subtitle: l10n.pairedHostsSection(deviceCount),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    ref
+                        .read(activeTabProvider.notifier)
+                        .set(ref.read(deviceListProvider).length);
+                    Navigator.of(context).pop();
+                  },
+                ),
+                const _GroupDivider(),
+                const _RestoreTile(),
+                const _GroupDivider(),
+                const _SoftLimitTile(),
+              ],
             ),
             const SizedBox(height: 16),
             SectionLabel(l10n.settingsSectionData),

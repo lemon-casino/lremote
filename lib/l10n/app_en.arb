@@ -3,7 +3,7 @@
   "commonCancel": "Cancel",
   "commonSave": "Save",
   "commonGotIt": "Got it",
-  "manageTitle": "Devices",
+  "manageTitle": "Device library",
   "roomIdShort": "Room · {suffix}",
   "@roomIdShort": {
     "description": "Device room ID suffix",
@@ -55,6 +55,16 @@
   "deepLinkImportBody": "Add \"{name}\" from this LCode pairing link?",
   "deepLinkInvalid": "The LCode pairing link is invalid.",
   "refreshTooltip": "Reload workspace",
+  "workerToolboxTitle": "Workspace tools",
+  "workerToolboxUnavailable": "This LCode workspace has no available tools.",
+  "workerToolboxOpenFailed": "The workspace disconnected or the tool changed. Open the toolbox again to retry.",
+  "workerToolProviders": "Provider management",
+  "workerToolUsage": "Usage",
+  "workerToolAutomations": "Automations",
+  "workerToolSettings": "General settings",
+  "workerToolGit": "Git management",
+  "workerToolResources": "Skills",
+  "workerToolDiagnostics": "Connection diagnostics",
   "statusLive": "Page loaded",
   "statusError": "Connection error",
   "workerWebViewUnsupported": "Update your system WebView to open the remote workspace.",
@@ -96,9 +106,9 @@
   "@telemetryBound": {
     "description": "Telemetry banner: bound devices label"
   },
-  "telemetryOnlineUnit": "pages ready",
+  "telemetryOnlineUnit": "online",
   "@telemetryOnlineUnit": {
-    "description": "Count label for loaded WebView pages"
+    "description": "Count label for rooms with an active remote connection"
   },
   "pairedHostsSection": "Bound devices ({count})",
   "@pairedHostsSection": {
@@ -109,14 +119,16 @@
       }
     }
   },
-  "chipOnline": "Page ready",
+  "chipOnline": "Online",
   "@chipOnline": {
     "description": "Device card status chip: online"
   },
-  "chipOffline": "Load failed",
+  "chipOffline": "Offline",
   "@chipOffline": {
     "description": "Device card status chip: offline"
   },
+  "chipConnecting": "Connecting",
+  "chipUnknown": "Status unknown",
   "addDeviceCardTitle": "Add device",
   "@addDeviceCardTitle": {
     "description": "Dashed add-device card title / import sheet heading"
@@ -201,9 +213,9 @@
   "@themeOled": {
     "description": "Theme picker: OLED pure black option"
   },
-  "settingsSectionBehavior": "Session behavior",
-  "@settingsSectionBehavior": {
-    "description": "Settings section: session behavior"
+  "settingsSectionDevices": "Devices",
+  "@settingsSectionDevices": {
+    "description": "Device library and device preferences section in app settings"
   },
   "settingsSectionData": "Data & diagnostics",
   "@settingsSectionData": {

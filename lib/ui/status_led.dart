@@ -1,7 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_localizations.dart';
 import '../state/session_status.dart';
 import '../theme.dart';
+
+String deviceStatusLabel(SessionStatus? status, AppLocalizations l10n) =>
+    switch (status) {
+      SessionStatus.online => l10n.chipOnline,
+      SessionStatus.offline => l10n.chipOffline,
+      SessionStatus.loading || SessionStatus.ready => l10n.chipConnecting,
+      SessionStatus.error => l10n.statusError,
+      null => l10n.chipUnknown,
+    };
 
 class StatusLed extends StatelessWidget {
   const StatusLed({
@@ -77,10 +87,7 @@ class StatusLed extends StatelessWidget {
     );
 
     if (semanticLabel != null) {
-      return Semantics(
-        label: semanticLabel,
-        child: bezel,
-      );
+      return Semantics(label: semanticLabel, child: bezel);
     }
 
     return bezel;

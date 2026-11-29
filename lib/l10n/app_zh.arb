@@ -12,7 +12,7 @@
   "@commonGotIt": {
     "description": "Acknowledge button in info dialogs"
   },
-  "manageTitle": "设备管理",
+  "manageTitle": "设备库",
   "@manageTitle": {
     "description": "Manage page header"
   },
@@ -238,6 +238,16 @@
   "@refreshTooltip": {
     "description": "Session manual refresh button tooltip"
   },
+  "workerToolboxTitle": "功能工具箱",
+  "workerToolboxUnavailable": "当前 LCode 工作区没有可用的工具入口。",
+  "workerToolboxOpenFailed": "工作区已断开或工具入口发生变化，请重新打开工具箱后重试。",
+  "workerToolProviders": "供应商管理",
+  "workerToolUsage": "使用统计",
+  "workerToolAutomations": "自动化",
+  "workerToolSettings": "常规设置",
+  "workerToolGit": "Git 管理",
+  "workerToolResources": "技能管理",
+  "workerToolDiagnostics": "连接诊断",
   "statusLive": "页面已加载",
   "@statusLive": {
     "description": "The WebView finished navigation"
@@ -383,9 +393,9 @@
   "@telemetryBound": {
     "description": "Telemetry banner: bound devices label"
   },
-  "telemetryOnlineUnit": "页面已加载",
+  "telemetryOnlineUnit": "在线",
   "@telemetryOnlineUnit": {
-    "description": "Count label for loaded WebView pages"
+    "description": "Count label for rooms with an active remote connection"
   },
   "pairedHostsSection": "已绑定设备 ({count})",
   "@pairedHostsSection": {
@@ -396,15 +406,17 @@
       }
     }
   },
-  "chipOnline": "页面已加载",
+  "chipOnline": "在线",
   "@chipOnline": {
     "description": "Device card status chip: online"
   },
-  "chipOffline": "加载失败",
+  "chipOffline": "离线",
   "@chipOffline": {
     "description": "Device card status chip: offline"
   },
-  "addDeviceCardTitle": "接入新设备",
+  "chipConnecting": "连接中",
+  "chipUnknown": "状态未知",
+  "addDeviceCardTitle": "添加新设备",
   "@addDeviceCardTitle": {
     "description": "Dashed add-device card title / import sheet heading"
   },
@@ -488,9 +500,9 @@
   "@themeOled": {
     "description": "Theme picker: OLED pure black option"
   },
-  "settingsSectionBehavior": "会话行为",
-  "@settingsSectionBehavior": {
-    "description": "Settings section: session behavior"
+  "settingsSectionDevices": "设备",
+  "@settingsSectionDevices": {
+    "description": "Device library and device preferences section in app settings"
   },
   "settingsSectionData": "数据与诊断",
   "@settingsSectionData": {

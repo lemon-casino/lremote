@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const dart = readFileSync(new URL('../lib/services/worker_connection.dart', import.meta.url), 'utf8');
+const [, script] = /const _connectionScript = r'''([\s\S]*?)''';/u.exec(dart);
+const origin = 'https://relay.example:8443';
+const path = '/p/example-room';
+const query = '?roomId=example-room&auth=fixture';
+const socketUrl = 'wss://relay.example:8443/ws' + query;
+const accepted = JSON.stringify({ type: 'bridge.open', proto: 1, deviceId: 'fixture', resumed: false });
+const stateKey = '__lremoteWorkerConnectionState';
+
+function fixture({ href = origin + path, top = true } = {}) {
+  class Socket {
+    static OPEN = 1;
+    constructor(url, protocols) {
+      this.listeners = new Map();
+      this.url = new URL(url).href;
+      this.protocols = protocols;
+      this.sent = [];
+      this.readyState = 0;
+    }
+
+    addEventListener(event, listener) {
+      if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+      this.listeners.get(event).add(listener);
+    }
+
+    removeEventListener(event, listener) {
+      this.listeners.get(event)?.delete(listener);
+    }
+
+    emit(event, details = {}) {
+      if (event === 'open') this.readyState = 1;
+      if (event === 'close') this.readyState = 3;
+      for (const listener of this.listeners.get(event) ?? []) {
+        listener({ isTrusted: true, ...details });
+      }
+    }
+
+    send(value) {
+      this.sent.push(value);
+    }
+  }
+  const location = new URL(href);
+  const window = { WebSocket: Socket };
+  window.top = top ? window : {};
+  const context = vm.createContext({ window, URL, location });
+  const install = vm.runInContext(script, context);
+  const setup = () => install(origin, path, 'example-room');
+  setup();
+  return { location, window, Socket, setup, state: () => window[stateKey] };
+}
+
+test('script has valid syntax and no comment delimiters', () => {
+  assert.doesNotMatch(script, /\/\*|(?<!:)\/\//u);
+  assert.doesNotThrow(() => new vm.Script(script));
+});
+
+test('only trusted bridge.open on the current authorized data socket reports online', () => {
+  const page = fixture();
+  const socket = new page.window.WebSocket(socketUrl, ['fixture-protocol']);
+  const seen = [];
+  socket.addEventListener('message', (event) => seen.push(event.data));
+  assert.ok(socket instanceof page.Socket);
+  assert.ok(socket instanceof page.window.WebSocket);
+  assert.equal(page.window.WebSocket.OPEN, page.Socket.OPEN);
+  assert.deepEqual(socket.protocols, ['fixture-protocol']);
+  socket.emit('open');
+  assert.equal(page.state(), 'connecting');
+  for (const data of [
+    new Uint8Array([1, 2]),
+    '{"type":"pong"}',
+    '{"type":"bridge.open","proto":2}',
+    '{',
+    ' '.repeat(1024) + accepted,
+  ]) {
+    socket.emit('message', { data });
+    assert.equal(page.state(), 'connecting');
+  }
+  socket.emit('message', { data: accepted, isTrusted: false });
+  assert.equal(page.state(), 'connecting');
+  socket.emit('message', { data: accepted });
+  assert.equal(page.state(), 'online');
+  assert.equal(seen.length, 7);
+  assert.equal(seen.at(-1), accepted);
+  socket.emit('message', { data: accepted });
+  assert.equal(page.state(), 'online');
+  assert.equal(seen.length, 8);
+  socket.send('fixture');
+  assert.deepEqual(socket.sent, ['fixture']);
+  socket.emit('close', { code: 4007, reason: 'room stopped' });
+  assert.equal(page.state(), 'offline');
+});
+
+test('pairing, unscoped and other-room sockets cannot change the state', () => {
+  const page = fixture();
+  const urls = [
+    'wss://relay.example:8443/ws/pair' + query,
+    'wss://relay.example:8443/websocket' + query,
+    'wss://relay.example:8443/ws?roomId=other-room&auth=fixture',
+    'wss://relay.example/ws' + query,
+    'wss://other.example:8443/ws' + query,
+    'ws://relay.example:8443/ws' + query,
+  ];
+  for (const url of urls) {
+    const socket = new page.window.WebSocket(url);
+    socket.emit('open');
+    socket.emit('message', { data: accepted });
+    socket.emit('close', { code: 4007 });
+    assert.equal(page.state(), 'connecting');
+  }
+});
+
+test('an earlier socket cannot change the latest socket status after retries', () => {
+  const page = fixture();
+  const first = new page.window.WebSocket(socketUrl);
+  first.emit('error');
+  assert.equal(page.state(), 'offline');
+  const second = new page.window.WebSocket(socketUrl);
+  assert.equal(page.state(), 'connecting');
+  first.emit('close', { code: 4002 });
+  assert.equal(page.state(), 'connecting');
+  second.emit('open');
+  second.emit('message', { data: accepted });
+  assert.equal(page.state(), 'online');
+  second.emit('close', { code: 1006 });
+  assert.equal(page.state(), 'offline');
+});
+
+test('the observer only installs once per exact room main document', () => {
+  for (const options of [
+    { top: false },
+    { href: origin + '/p/other-room' },
+    { href: origin + path + '?query=1' },
+    { href: 'https://relay.example' + path },
+    { href: 'http://relay.example:8443' + path },
+  ]) {
+    const page = fixture(options);
+    assert.equal(page.window.WebSocket, page.Socket);
+    assert.equal(page.state(), undefined);
+  }
+
+  const page = fixture();
+  const original = page.window.WebSocket;
+  page.setup();
+  assert.equal(page.window.WebSocket, original);
+  const socket = new page.window.WebSocket(socketUrl);
+  socket.emit('open');
+  socket.emit('message', { data: accepted });
+  assert.equal(page.state(), 'online');
+  page.location.pathname = '/p/other-room';
+  assert.equal(page.state(), 'offline');
+});
