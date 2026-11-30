@@ -13,6 +13,7 @@ const pairingUrl = 'wss://relay.example:8443/ws/pair' + query;
 const accepted = JSON.stringify({ type: 'bridge.open', proto: 1, deviceId: 'fixture', resumed: false });
 const pairingAccepted = JSON.stringify({ type: 'pairing.accepted', deviceId: 'fixture', deviceCredential: 'fixture' });
 const stateKey = '__lremoteWorkerConnectionState';
+const desktopNameKey = '__lremoteWorkerDesktopName';
 
 function fixture({ href = origin + path, top = true } = {}) {
   class Socket {
@@ -59,6 +60,26 @@ function fixture({ href = origin + path, top = true } = {}) {
 test('script has valid syntax and no comment delimiters', () => {
   assert.doesNotMatch(script, /\/\*|(?<!:)\/\//u);
   assert.doesNotThrow(() => new vm.Script(script));
+});
+
+test('only the current authorized data bridge exposes its optional desktop name', () => {
+  const page = fixture();
+  const frame = JSON.stringify({ type: 'bridge.open', proto: 1, desktopName: 'Lemon' });
+  const pair = new page.window.WebSocket(pairingUrl);
+  pair.emit('open');
+  pair.emit('message', { data: frame });
+  assert.equal(page.window[desktopNameKey], null);
+  const socket = new page.window.WebSocket(socketUrl);
+  socket.emit('open');
+  socket.emit('message', { data: frame, isTrusted: false });
+  assert.equal(page.window[desktopNameKey], null);
+  socket.emit('message', { data: frame });
+  assert.equal(page.window[desktopNameKey], 'Lemon');
+  const resumed = new page.window.WebSocket(socketUrl);
+  resumed.emit('open');
+  resumed.emit('message', { data: accepted });
+  assert.equal(page.state(), 'online');
+  assert.equal(page.window[desktopNameKey], null);
 });
 
 test('only trusted bridge.open on the current authorized data socket reports online', () => {

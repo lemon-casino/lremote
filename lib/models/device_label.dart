@@ -9,7 +9,7 @@ extension RemoteDeviceDisplay on RemoteDevice {
   String displayName(AppLocalizations? l10n) {
     final name = label.trim();
     return name.isEmpty
-        ? (l10n ?? l10nZh).deviceRoomFallback(roomIdSuffix)
+        ? desktopName ?? (l10n ?? l10nZh).deviceRoomFallback(roomIdSuffix)
         : name;
   }
 }

@@ -62,6 +62,21 @@ class DeviceListNotifier extends Notifier<List<RemoteDevice>> {
     await _update(target.copyWith(label: name));
   });
 
+  Future<void> updateDesktopName(RemoteDevice source, String name) =>
+      _enqueue(() async {
+        final current = _device(source.id);
+        final displayName = RemoteDevice.readDesktopName(name);
+        if (current == null ||
+            current.baseUrl != source.baseUrl ||
+            (current.capability != null &&
+                current.capability != source.capability) ||
+            displayName == null ||
+            current.desktopName == displayName) {
+          return;
+        }
+        await _update(current.copyWith(desktopName: displayName));
+      });
+
   bool isPinned(RemoteDevice device) => device.pinned;
 
   Future<void> setPinned(String id, bool pinned) => _enqueue(() async {
@@ -150,6 +165,9 @@ class DeviceListNotifier extends Notifier<List<RemoteDevice>> {
         capability: parsed.capability,
         recoveryRoomIds: recoveryRooms,
         label: target.label.isNotEmpty ? target.label : parsed.label,
+        desktopName: target.baseUrl == parsed.baseUrl
+            ? target.desktopName
+            : null,
         createdAt: target.createdAt,
         pinned: target.pinned,
       ),

@@ -6,6 +6,25 @@ import 'package:zremote/services/worker_connection.dart';
 import 'package:zremote/services/worker_webview.dart';
 
 void main() {
+  test('reads an optional desktop name without changing connection state', () {
+    expect(WorkerConnection.readSnapshot('["online","Lemon"]'), (
+      state: 'online',
+      desktopName: 'Lemon',
+    ));
+    expect(WorkerConnection.readSnapshot('["online",null]'), (
+      state: 'online',
+      desktopName: null,
+    ));
+    expect(WorkerConnection.readSnapshot(r'["online","lemon\u202e"]'), (
+      state: 'online',
+      desktopName: null,
+    ));
+    expect(WorkerConnection.readSnapshot('loading'), (
+      state: null,
+      desktopName: null,
+    ));
+  });
+
   test(
     'connection observer receives the origin and room without capability',
     () {

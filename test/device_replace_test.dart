@@ -71,6 +71,26 @@ void main() {
   });
 
   group('DeviceListNotifier.replaceLink', () {
+    test('保存桌面名称，保留本机备注并忽略旧房间回调', () async {
+      final saved = _device('a', label: '');
+      await DeviceStore.instance.add(saved);
+      final c = _container([saved]);
+      addTearDown(c.dispose);
+      final notifier = c.read(deviceListProvider.notifier);
+      await notifier.updateDesktopName(saved, 'Lemon');
+      expect(
+        (await DeviceStore.instance.loadAll()).single.displayName(l10nZh),
+        'Lemon',
+      );
+      await notifier.rename(saved.id, '工作电脑');
+      expect(c.read(deviceListProvider).single.displayName(l10nZh), '工作电脑');
+      await notifier.replaceLink(saved.id, _parsed());
+      await notifier.updateDesktopName(saved, 'Old room');
+      final replaced = (await DeviceStore.instance.loadAll()).single;
+      expect(replaced.desktopName, isNull);
+      expect(replaced.displayName(l10nZh), '工作电脑');
+    });
+
     test('更换房间地址与凭据，保留设备 ID、名称、置顶和顺序', () async {
       final a = _device('a', label: '我家');
       final b = _device('b', label: '公司');

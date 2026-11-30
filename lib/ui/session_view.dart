@@ -195,10 +195,12 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
     _checkingConnectionGeneration = generation;
     try {
-      final state = await controller
+      final source = widget.device;
+      final result = await controller
           .evaluateJavascript(source: WorkerConnection.readState)
           .timeout(_scriptTimeout);
       if (!_isCurrent(controller, generation)) return;
+      final (:state, :desktopName) = WorkerConnection.readSnapshot(result);
       if (_status == SessionStatus.loading && state != 'room-missing') return;
       final status = switch (state) {
         'online' => SessionStatus.online,
@@ -214,6 +216,13 @@ class _SessionViewState extends ConsumerState<SessionView> {
         ref
             .read(sessionStatusProvider.notifier)
             .report(widget.device.id, status);
+        if (status == SessionStatus.online &&
+            desktopName != null &&
+            desktopName != widget.device.desktopName) {
+          await ref
+              .read(deviceListProvider.notifier)
+              .updateDesktopName(source, desktopName);
+        }
       }
     } catch (_) {
       // During page transitions the JavaScript context can disappear.
