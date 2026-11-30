@@ -28,11 +28,16 @@ final class WorkerWebView {
       return null;
     }
     final storageId = base64Url.encode(utf8.encode(device.id));
-    final arguments = [
+    final arguments = <Object>[
       base.origin,
       base.path,
       device.roomId,
       storageId,
+      if (capability != null)
+        device.recoveryRoomIds
+            .where((room) => room != device.roomId && _roomId.hasMatch(room))
+            .take(2)
+            .toList(growable: false),
     ].map(_jsString).join(', ');
     return WorkerWebView._(
       LinkBuilder.buildUrl(device),
@@ -54,7 +59,7 @@ final class WorkerWebView {
       matchesRoom(candidate) &&
       (!candidate.hasFragment || candidate.fragment == url.fragment);
 
-  static String _jsString(String value) =>
+  static String _jsString(Object value) =>
       jsonEncode(value).replaceAll('/', r'\u002f').replaceAll('*', r'\u002a');
 
   static const readState = 'window.__lremotePairingState';
@@ -64,11 +69,10 @@ final class WorkerWebView {
 // in both localStorage and sessionStorage. Scope just those keys, leave other
 // browser settings alone, and do not read unscoped credentials.
 //
-// An already remembered credential has first priority in the SPA. If it is
-// removed after an authorization failure while a new QR is present, the frame
-// can be retried once. No credential crosses into Dart.
+// A same-origin link replacement can borrow this device's last stored grant
+// until the SPA verifies it or falls back to the new invitation.
 const _storageScript = r'''
-(function (origin, path, roomId, deviceId) {
+(function (origin, path, roomId, deviceId, recoveryRooms) {
   'use strict';
   const isRoom = () => window.top === window &&
     location.origin === origin && location.pathname === path &&
@@ -88,15 +92,15 @@ const _storageScript = r'''
   const invited = new URLSearchParams(fragment.slice(1)).has('c');
   let state = 'ready';
 
-  const isCredential = raw => {
+  const credential = (raw, expectedRoom = roomId) => {
     try {
       const value = JSON.parse(raw);
-      return value && value.roomId === roomId &&
+      return value && value.roomId === expectedRoom &&
         typeof value.deviceId === 'string' && !!value.deviceId.trim() &&
         typeof value.deviceCredential === 'string' && !!value.deviceCredential.trim() &&
-        Number.isFinite(value.grantedAt) && value.grantedAt >= 0;
+        Number.isFinite(value.grantedAt) && value.grantedAt >= 0 ? value : null;
     } catch {
-      return false;
+      return null;
     }
   };
 
@@ -108,17 +112,46 @@ const _storageScript = r'''
     }
   };
 
+  const rejectedKey = scoped(currentKey) + ':recovery-rejected';
+  let recovery = null;
+  if (invited && recoveryRooms?.length) {
+    try {
+      const storage = durableStorage();
+      if (storage && originalGet.call(storage, scoped(currentKey)) === null) {
+        for (const previousRoom of recoveryRooms) {
+          const key = currentKey + ':lremote:' + previousRoom + ':' + deviceId;
+          const previous = credential(originalGet.call(storage, key), previousRoom);
+          if (previous) {
+            const stamp = previousRoom + ':' + previous.grantedAt;
+            if (originalGet.call(storage, rejectedKey) !== stamp) {
+              recovery = { key, room: previousRoom, stamp };
+            }
+            break;
+          }
+        }
+      }
+    } catch {
+      recovery = null;
+    }
+  }
+
   prototype.getItem = function (key) {
     if (typeof key !== 'string') return originalGet.apply(this, arguments);
-    return originalGet.call(this, scoped(key));
+    const storageKey = scoped(key);
+    const value = originalGet.call(this, storageKey);
+    if (value !== null || !recovery || key !== currentKey ||
+        storageKey === key || this !== durableStorage()) return value;
+    const previous = originalGet.call(this, recovery.key);
+    return credential(previous, recovery.room) ? previous : null;
   };
   prototype.setItem = function (key, value) {
     if (typeof key !== 'string') return originalSet.apply(this, arguments);
     const storageKey = scoped(key);
     originalSet.call(this, storageKey, value);
     if (invited && key === currentKey && storageKey !== key &&
-        this === durableStorage() && isCredential(originalGet.call(this, storageKey))) {
+        this === durableStorage() && credential(originalGet.call(this, storageKey))) {
       state = 'stored';
+      recovery = null;
       if (location.hash === fragment) {
         try {
           history.replaceState(history.state, '', path);
@@ -131,13 +164,20 @@ const _storageScript = r'''
   prototype.removeItem = function (key) {
     if (typeof key !== 'string') return originalRemove.apply(this, arguments);
     const storageKey = scoped(key);
+    if (recovery && key === currentKey && storageKey !== key &&
+        this === durableStorage() && originalGet.call(this, storageKey) === null) {
+      const stamp = recovery.stamp;
+      recovery = null;
+      originalSet.call(this, rejectedKey, stamp);
+      return;
+    }
     const removed = invited && state === 'ready' && storageKey !== key &&
-      isCredential(originalGet.call(this, storageKey));
+      credential(originalGet.call(this, storageKey));
     originalRemove.call(this, storageKey);
     if (removed) {
       for (const name of ['localStorage', 'sessionStorage']) {
         try {
-          if (isCredential(originalGet.call(window[name], scoped(currentKey)))) return;
+          if (credential(originalGet.call(window[name], scoped(currentKey)))) return;
         } catch {
           continue;
         }

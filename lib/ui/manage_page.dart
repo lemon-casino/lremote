@@ -248,6 +248,21 @@ class ManagePage extends ConsumerWidget {
     await _addDevice(context, ref, device);
   }
 
+  static Future<void> showRenameDevice(
+    BuildContext context,
+    WidgetRef ref,
+    RemoteDevice device,
+  ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final name = await showZrSheet<String>(
+      context: context,
+      builder: (_) => _RenameSheet(l10n: l10n, initialName: device.label),
+    );
+    if (name != null && name.trim().isNotEmpty && context.mounted) {
+      await ref.read(deviceListProvider.notifier).rename(device.id, name);
+    }
+  }
+
   static Future<void> showReplacePairingLink(
     BuildContext context,
     WidgetRef ref,
@@ -1320,7 +1335,11 @@ class _DeviceCard extends ConsumerWidget {
                         onSelected: (action) async {
                           switch (action) {
                             case 'rename':
-                              await _rename(context, ref);
+                              await ManagePage.showRenameDevice(
+                                context,
+                                ref,
+                                device,
+                              );
                             case 'replace':
                               await ManagePage.showReplacePairingLink(
                                 context,
@@ -1654,19 +1673,6 @@ class _DeviceCard extends ConsumerWidget {
         ),
       ],
     );
-  }
-
-  Future<void> _rename(BuildContext context, WidgetRef ref) async {
-    final l10n = AppLocalizations.of(context)!;
-    final name = await showZrSheet<String>(
-      context: context,
-      builder: (sheetContext) =>
-          _RenameSheet(l10n: l10n, initialName: device.label),
-    );
-    final ok = name != null && name.trim().isNotEmpty;
-    if (ok && context.mounted) {
-      await ref.read(deviceListProvider.notifier).rename(device.id, name);
-    }
   }
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {

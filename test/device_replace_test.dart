@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zremote/models/device.dart';
+import 'package:zremote/models/device_label.dart';
 import 'package:zremote/services/device_store.dart';
 import 'package:zremote/state/session_pool.dart';
 
@@ -85,6 +86,7 @@ void main() {
       expect(state.length, 2);
       expect(state[0].id, 'a');
       expect(state[0].roomId, 'new-room');
+      expect(state[0].recoveryRoomIds, isEmpty);
       expect(state[0].capability, 'new-pairing-capability');
       expect(state[0].baseUrl, 'https://new.example/p/new-room');
       expect(state[0].label, '我家');
@@ -96,13 +98,44 @@ void main() {
       expect(stored.firstWhere((d) => d.id == 'a').roomId, 'new-room');
     });
 
-    test('原条目未命名时保持空名称', () async {
+    test('原条目未命名时以房间尾号显示', () async {
       final c = _container([_device('a', label: '')]);
       addTearDown(c.dispose);
 
       await c.read(deviceListProvider.notifier).replaceLink('a', _parsed());
 
       expect(c.read(deviceListProvider).first.label, isEmpty);
+      expect(c.read(deviceListProvider).first.displayName(l10nZh), '设备 w-room');
+    });
+
+    test('同源换房保留上一房间直到配对完成', () async {
+      final saved = _device(
+        'a',
+        label: 'Lemon',
+      ).copyWith(clearCapability: true);
+      await DeviceStore.instance.add(saved);
+      final c = _container([saved]);
+      addTearDown(c.dispose);
+      final notifier = c.read(deviceListProvider.notifier);
+      RemoteDevice newRoom(String id) => RemoteDevice(
+        id: 'temporary',
+        baseUrl: 'https://old.example/p/$id',
+        roomId: id,
+        label: '',
+        capability: 'new-pairing-$id',
+        createdAt: DateTime(2026),
+      );
+
+      await notifier.replaceLink(saved.id, newRoom('new-room-a'));
+      await notifier.replaceLink(saved.id, newRoom('new-room-b'));
+      final updated = (await DeviceStore.instance.loadAll()).single;
+      expect(updated.recoveryRoomIds, ['new-room-a', saved.roomId]);
+      expect(updated.displayName(l10nZh), 'Lemon');
+      await notifier.clearCapability(updated);
+      final paired = (await DeviceStore.instance.loadAll()).single;
+      expect(paired.roomId, 'new-room-b');
+      expect(paired.recoveryRoomIds, isEmpty);
+      expect(paired.capability, isNull);
     });
 
     test('id 不存在 → 静默 no-op', () async {

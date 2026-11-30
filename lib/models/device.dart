@@ -3,6 +3,7 @@ class RemoteDevice {
   final String baseUrl;
   final String roomId;
   final String? capability;
+  final List<String> recoveryRoomIds;
   final String label;
   final DateTime createdAt;
   final bool pinned;
@@ -14,6 +15,7 @@ class RemoteDevice {
     required this.label,
     required this.createdAt,
     this.capability,
+    this.recoveryRoomIds = const [],
     this.pinned = false,
   });
 
@@ -25,6 +27,7 @@ class RemoteDevice {
     'baseUrl': baseUrl,
     'roomId': roomId,
     if (capability != null) 'capability': capability,
+    if (recoveryRoomIds.isNotEmpty) 'recoveryRoomIds': recoveryRoomIds,
     'label': label,
     'createdAt': createdAt.toIso8601String(),
     'pinned': pinned,
@@ -35,6 +38,9 @@ class RemoteDevice {
     baseUrl: json['baseUrl'] as String,
     roomId: json['roomId'] as String,
     capability: json['capability'] as String?,
+    recoveryRoomIds: List.unmodifiable(
+      (json['recoveryRoomIds'] as List? ?? const []).whereType<String>(),
+    ),
     label: json['label'] as String,
     createdAt: DateTime.parse(json['createdAt'] as String),
     pinned: json['pinned'] as bool? ?? false,
@@ -49,6 +55,7 @@ class RemoteDevice {
     baseUrl: baseUrl,
     roomId: roomId,
     capability: clearCapability ? null : capability,
+    recoveryRoomIds: clearCapability ? const [] : recoveryRoomIds,
     label: label ?? this.label,
     createdAt: createdAt,
     pinned: pinned ?? this.pinned,

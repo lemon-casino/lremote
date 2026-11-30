@@ -24,6 +24,10 @@
   "emptyTitle": "No devices yet",
   "emptyBody": "Open Remote Control in LCode on your computer. Scan its QR code or paste the pairing link here.",
   "unnamedDevice": "Unnamed device",
+  "deviceRoomFallback": "Device {suffix}",
+  "@deviceRoomFallback": {
+    "placeholders": { "suffix": { "type": "String" } }
+  },
   "deviceAddedOn": "Added {date}",
   "menuRename": "Rename device",
   "menuReplace": "Update pairing link",
@@ -68,6 +72,7 @@
   "statusLive": "Page loaded",
   "statusError": "Connection error",
   "workerWebViewUnsupported": "Update your system WebView to open the remote workspace.",
+  "workerRoomMissingDetail": "The Worker could not find this room. Turn on remote control in LCode and retry. If LCode shows a different room, update the pairing link for this device.",
   "@workerWebViewUnsupported": {
     "description": "The WebView cannot isolate the embedded workspace credentials"
   },

@@ -41,6 +41,8 @@ class SessionView extends ConsumerStatefulWidget {
 }
 
 class _SessionViewState extends ConsumerState<SessionView> {
+  static const _scriptTimeout = Duration(seconds: 3);
+
   late RemoteDevice _entry = widget.device;
   late WorkerWebView? _room = WorkerWebView.forDevice(_entry);
   InAppWebViewController? _controller;
@@ -48,12 +50,13 @@ class _SessionViewState extends ConsumerState<SessionView> {
   Timer? _pairingProbe;
   Timer? _connectionProbe;
   int _documentGeneration = 0;
-  bool _checkingConnection = false;
+  int? _checkingConnectionGeneration;
   int _webViewKey = 0;
   bool _opened = false;
-  bool _probing = false;
+  int? _checkingPairingGeneration;
   bool _retryUsed = false;
   bool _toolboxOpen = false;
+  bool _roomMissing = false;
 
   @override
   void initState() {
@@ -78,6 +81,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
       _stopProbe();
       _stopConnectionProbe();
       _retryUsed = false;
+      _roomMissing = false;
       _status = SessionStatus.loading;
       _webViewKey++;
     }
@@ -97,18 +101,26 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
   void _report(SessionStatus status) {
     if (!mounted) return;
-    if (_status != status) setState(() => _status = status);
+    if (_status != status || _roomMissing) {
+      setState(() {
+        _status = status;
+        _roomMissing = false;
+      });
+    }
     ref.read(sessionStatusProvider.notifier).report(widget.device.id, status);
   }
 
-  bool _isCurrent(InAppWebViewController controller) =>
-      mounted && identical(controller, _controller);
+  bool _isCurrent(InAppWebViewController controller, [int? generation]) =>
+      mounted &&
+      identical(controller, _controller) &&
+      (generation == null || generation == _documentGeneration);
 
-  void _loadStarted(InAppWebViewController controller) {
+  void _loadStarted(InAppWebViewController controller, Uri? url) {
     if (!_isCurrent(controller)) return;
     _stopProbe();
     _stopConnectionProbe();
     _report(SessionStatus.loading);
+    if (_room?.matchesRoom(url) == true) _startConnectionProbe(controller);
   }
 
   void _loadFailed(InAppWebViewController controller) {
@@ -120,21 +132,32 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
   Future<void> _loadStopped(InAppWebViewController controller, Uri? url) async {
     if (!_isCurrent(controller) || _status == SessionStatus.error) return;
+    final generation = _documentGeneration;
     try {
       if (_room?.matchesRoom(url) != true) {
         _loadFailed(controller);
         return;
       }
-      final state = await controller.evaluateJavascript(
-        source: WorkerWebView.readState,
-      );
-      if (!_isCurrent(controller) || _status != SessionStatus.loading) return;
+      final state = await controller
+          .evaluateJavascript(source: WorkerWebView.readState)
+          .timeout(_scriptTimeout);
+      if (!_isCurrent(controller, generation) ||
+          _status != SessionStatus.loading) {
+        return;
+      }
       if (state != 'ready' && state != 'stored' && state != 'retry') {
         _loadFailed(controller);
         return;
       }
-      _report(SessionStatus.ready);
+      setState(() => _status = SessionStatus.ready);
+      final status = ref.read(sessionStatusProvider)[widget.device.id];
+      if (status == null || status == SessionStatus.loading) {
+        ref
+            .read(sessionStatusProvider.notifier)
+            .report(widget.device.id, SessionStatus.ready);
+      }
       _startConnectionProbe(controller);
+      unawaited(_checkConnection(controller, generation));
       if (widget.device.capability != null) {
         _stopProbe();
         _pairingProbe = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -143,7 +166,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
         await _checkPairing(controller);
       }
     } catch (_) {
-      _loadFailed(controller);
+      if (_isCurrent(controller, generation)) _loadFailed(controller);
     }
   }
 
@@ -154,37 +177,40 @@ class _SessionViewState extends ConsumerState<SessionView> {
   }
 
   void _startConnectionProbe(InAppWebViewController controller) {
-    _stopConnectionProbe();
+    if (_connectionProbe != null) return;
     final generation = _documentGeneration;
     _connectionProbe = Timer.periodic(const Duration(seconds: 2), (_) {
       unawaited(_checkConnection(controller, generation));
     });
-    unawaited(_checkConnection(controller, generation));
   }
 
   Future<void> _checkConnection(
     InAppWebViewController controller,
     int generation,
   ) async {
-    if (_checkingConnection ||
-        !_isCurrent(controller) ||
-        generation != _documentGeneration) {
+    if (_checkingConnectionGeneration == generation ||
+        !_isCurrent(controller, generation)) {
       return;
     }
 
-    _checkingConnection = true;
+    _checkingConnectionGeneration = generation;
     try {
       final state = await controller
           .evaluateJavascript(source: WorkerConnection.readState)
-          .timeout(const Duration(seconds: 2));
-      if (!_isCurrent(controller) || generation != _documentGeneration) return;
+          .timeout(_scriptTimeout);
+      if (!_isCurrent(controller, generation)) return;
+      if (_status == SessionStatus.loading && state != 'room-missing') return;
       final status = switch (state) {
         'online' => SessionStatus.online,
-        'offline' => SessionStatus.offline,
+        'offline' || 'room-missing' => SessionStatus.offline,
         'connecting' => SessionStatus.ready,
         _ => null,
       };
       if (status != null) {
+        final roomMissing = state == 'room-missing';
+        if (roomMissing != _roomMissing) {
+          setState(() => _roomMissing = roomMissing);
+        }
         ref
             .read(sessionStatusProvider.notifier)
             .report(widget.device.id, status);
@@ -192,30 +218,35 @@ class _SessionViewState extends ConsumerState<SessionView> {
     } catch (_) {
       // During page transitions the JavaScript context can disappear.
     } finally {
-      _checkingConnection = false;
+      if (_checkingConnectionGeneration == generation) {
+        _checkingConnectionGeneration = null;
+      }
     }
   }
 
   Future<void> _checkPairing(InAppWebViewController controller) async {
-    if (!_isCurrent(controller) || _probing) return;
+    final generation = _documentGeneration;
+    if (!_isCurrent(controller) || _checkingPairingGeneration == generation) {
+      return;
+    }
     final paired = _entry;
     if (paired.capability == null ||
         widget.device.capability != paired.capability) {
       _stopProbe();
       return;
     }
-    _probing = true;
+    _checkingPairingGeneration = generation;
     try {
-      final state = await controller.evaluateJavascript(
-        source: WorkerWebView.readState,
-      );
-      if (!_isCurrent(controller) ||
+      final state = await controller
+          .evaluateJavascript(source: WorkerWebView.readState)
+          .timeout(_scriptTimeout);
+      if (!_isCurrent(controller, generation) ||
           widget.device.capability != paired.capability) {
         return;
       }
       if (state == 'stored') {
         await ref.read(deviceListProvider.notifier).clearCapability(paired);
-        if (_isCurrent(controller)) _stopProbe();
+        if (_isCurrent(controller, generation)) _stopProbe();
       } else if (state == 'retry' && !_retryUsed) {
         _retryUsed = true;
         _stopProbe();
@@ -225,7 +256,9 @@ class _SessionViewState extends ConsumerState<SessionView> {
       // A closed or navigating view can reject the read. The next read is
       // bound to the current document and does not carry credentials.
     } finally {
-      _probing = false;
+      if (_checkingPairingGeneration == generation) {
+        _checkingPairingGeneration = null;
+      }
     }
   }
 
@@ -250,9 +283,10 @@ class _SessionViewState extends ConsumerState<SessionView> {
   }
 
   Future<void> _reload(InAppWebViewController controller) async {
+    final generation = _documentGeneration;
     try {
       final current = await controller.getUrl();
-      if (!_isCurrent(controller)) return;
+      if (!_isCurrent(controller, generation)) return;
       final target = WorkerWebView.forDevice(widget.device)?.url;
       if (target == null) {
         _loadFailed(controller);
@@ -272,7 +306,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
         );
       }
     } catch (_) {
-      _loadFailed(controller);
+      if (_isCurrent(controller, generation)) _loadFailed(controller);
     }
   }
 
@@ -369,7 +403,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
     };
     final origin = _room?.url.origin;
     final appVersion = PackageInfo.fromPlatform();
-    await showDialog<void>(
+    final rename = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.workerToolDiagnostics),
@@ -380,7 +414,11 @@ class _SessionViewState extends ConsumerState<SessionView> {
             Text(status),
             if (session == SessionStatus.offline) ...[
               const SizedBox(height: 8),
-              Text(l10n.errorBannerDetail),
+              Text(
+                _roomMissing
+                    ? l10n.workerRoomMissingDetail
+                    : l10n.errorBannerDetail,
+              ),
             ],
             const SizedBox(height: 8),
             Text(l10n.roomIdShort(widget.device.roomIdSuffix)),
@@ -402,6 +440,10 @@ class _SessionViewState extends ConsumerState<SessionView> {
         ),
         actions: [
           TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.menuRename),
+          ),
+          TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
             child: Text(
               MaterialLocalizations.of(dialogContext).closeButtonLabel,
@@ -410,6 +452,9 @@ class _SessionViewState extends ConsumerState<SessionView> {
         ],
       ),
     );
+    if (rename == true && mounted) {
+      await ManagePage.showRenameDevice(context, ref, widget.device);
+    }
   }
 
   Widget _buildWebView(WorkerWebView room) {
@@ -441,13 +486,15 @@ class _SessionViewState extends ConsumerState<SessionView> {
         mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
       ),
       onWebViewCreated: (controller) {
-        if (mounted && viewKey == _webViewKey) _controller = controller;
+        if (!mounted || viewKey != _webViewKey) return;
+        _controller = controller;
+        _startConnectionProbe(controller);
       },
       shouldOverrideUrlLoading: (_, action) async =>
           !action.isForMainFrame || room.allowsNavigation(action.request.url)
           ? NavigationActionPolicy.ALLOW
           : NavigationActionPolicy.CANCEL,
-      onLoadStart: (controller, _) => _loadStarted(controller),
+      onLoadStart: _loadStarted,
       onLoadStop: _loadStopped,
       onUpdateVisitedHistory: (controller, url, _) {
         if (_room?.matchesRoom(url) == true && url?.hasFragment == false) {
@@ -480,13 +527,6 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final l10n = AppLocalizations.of(context)!;
     final canOpen = supported?.asData?.value == true;
     final unsupported = supported?.asData?.value == false;
-    final isOffline =
-        ref.watch(
-          sessionStatusProvider.select(
-            (statuses) => statuses[widget.device.id],
-          ),
-        ) ==
-        SessionStatus.offline;
     final hasError =
         room == null || unsupported || _status == SessionStatus.error;
 
@@ -504,17 +544,16 @@ class _SessionViewState extends ConsumerState<SessionView> {
           ),
           title: Text(widget.device.displayName(l10n)),
           actions: [
-            if (isOffline)
-              IconButton(
-                key: const Key('session-replace-link'),
-                icon: const Icon(Icons.link_rounded),
-                tooltip: l10n.menuReplace,
-                onPressed: () => ManagePage.showReplacePairingLink(
-                  context,
-                  ref,
-                  widget.device,
-                ),
+            IconButton(
+              key: const Key('session-replace-link'),
+              icon: const Icon(Icons.link_rounded),
+              tooltip: l10n.menuReplace,
+              onPressed: () => ManagePage.showReplacePairingLink(
+                context,
+                ref,
+                widget.device,
               ),
+            ),
             IconButton(
               key: const Key('session-toolbox'),
               icon: const Icon(Icons.grid_view_rounded),
@@ -529,7 +568,11 @@ class _SessionViewState extends ConsumerState<SessionView> {
           ],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(2),
-            child: _opened && !hasError && _status == SessionStatus.loading
+            child:
+                _opened &&
+                    !hasError &&
+                    !_roomMissing &&
+                    _status == SessionStatus.loading
                 ? const LinearProgressIndicator(minHeight: 2)
                 : const SizedBox(height: 2),
           ),

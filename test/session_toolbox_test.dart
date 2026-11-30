@@ -84,9 +84,16 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('test-secret-invitation'), findsNothing);
+
+    final diagnostics = find.byType(AlertDialog);
+    await tester.tap(
+      find.descendant(of: diagnostics, matching: find.text(l10n.menuRename)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.renameDialogTitle), findsOneWidget);
   });
 
-  testWidgets('offline session can replace its room with a fresh invitation', (
+  testWidgets('session can replace its room before an offline state is known', (
     tester,
   ) async {
     final device = RemoteDevice(
@@ -113,10 +120,11 @@ void main() {
     final container = ProviderScope.containerOf(context, listen: false);
     final l10n = lookupAppLocalizations(const Locale('en'));
     final replaceButton = find.byKey(const Key('session-replace-link'));
-    expect(replaceButton, findsNothing);
+    expect(container.read(sessionStatusProvider)[device.id], isNull);
+    expect(replaceButton, findsOneWidget);
     container
         .read(sessionStatusProvider.notifier)
-        .report(device.id, SessionStatus.offline);
+        .report(device.id, SessionStatus.loading);
     await tester.pumpAndSettle();
 
     await tester.tap(replaceButton);

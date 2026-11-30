@@ -74,6 +74,10 @@
     "description": "Empty state explanation"
   },
   "unnamedDevice": "未命名设备",
+  "deviceRoomFallback": "设备 {suffix}",
+  "@deviceRoomFallback": {
+    "placeholders": { "suffix": { "type": "String" } }
+  },
   "@unnamedDevice": {
     "description": "Fallback display name for a device imported without a name param"
   },
@@ -254,6 +258,7 @@
   },
   "statusError": "连接异常",
   "workerWebViewUnsupported": "此设备的系统 WebView 需要更新才能打开远控工作区。",
+  "workerRoomMissingDetail": "Worker 找不到此房间。请在 LCode 开启远控后重试。如果桌面显示的是新房间，请更新此设备的配对链接。",
   "@workerWebViewUnsupported": {
     "description": "The WebView cannot isolate the embedded workspace credentials"
   },

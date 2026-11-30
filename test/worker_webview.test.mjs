@@ -10,6 +10,7 @@ const oldKey = 'zcode:remote-pairing:device';
 const origin = 'https://remote.example:8443';
 const firstRoom = 'roomFirst';
 const secondRoom = 'roomSecond';
+const thirdRoom = 'roomThird';
 const fragment = '#c=example-capability';
 
 function credential(roomId) {
@@ -24,6 +25,7 @@ function open({
   sessionBacking = new Map(),
   top = true,
   blockDurableWrite = false,
+  recoveryRooms,
 } = {}) {
   const location = new URL(href);
   class Storage {
@@ -57,7 +59,7 @@ function open({
   window.top = top ? window : {};
   const context = vm.createContext({ window, Storage, location, history, URLSearchParams });
   const install = vm.runInContext(script, context);
-  install(origin, '/p/' + roomId, roomId, deviceId);
+  install(origin, '/p/' + roomId, roomId, deviceId, recoveryRooms);
   return {
     get state() {
       return window.__lremotePairingState;
@@ -92,6 +94,43 @@ test('stable URL restores the same scoped credential without another invitation'
   const stable = open({ backing, href: origin + '/p/' + firstRoom });
   assert.equal(stable.localStorage.getItem(key), credential(firstRoom));
   assert.equal(stable.state, 'ready');
+});
+
+test('explicit room replacement can reuse only the same saved device credential', () => {
+  const backing = new Map();
+  open({ backing }).localStorage.setItem(key, credential(firstRoom));
+  const next = { backing, roomId: secondRoom, recoveryRooms: [firstRoom] };
+  assert.equal(open({ ...next, deviceId: 'different' }).localStorage.getItem(key), null);
+  assert.equal(open({ ...next, href: origin + '/p/' + secondRoom }).localStorage.getItem(key), null);
+
+  const replacement = open(next);
+  assert.equal(replacement.localStorage.getItem(key), credential(firstRoom));
+  assert.equal(replacement.sessionStorage.getItem(key), null);
+  assert.equal(replacement.location.hash, fragment);
+  replacement.localStorage.setItem(key, credential(secondRoom));
+  assert.equal(replacement.state, 'stored');
+  assert.equal(replacement.location.hash, '');
+  assert.equal(open({ backing }).localStorage.getItem(key), credential(firstRoom));
+  assert.equal(open({ backing, roomId: secondRoom }).localStorage.getItem(key), credential(secondRoom));
+  assert.equal(open({
+    backing, roomId: thirdRoom, recoveryRooms: [secondRoom, firstRoom],
+  }).localStorage.getItem(key), credential(secondRoom));
+});
+
+test('a new room rejection blocks reuse there and preserves the previous room', () => {
+  const backing = new Map();
+  open({ backing }).localStorage.setItem(key, credential(firstRoom));
+  const next = { backing, roomId: secondRoom, recoveryRooms: [firstRoom] };
+  const replacement = open(next);
+  assert.equal(replacement.localStorage.getItem(key), credential(firstRoom));
+  replacement.localStorage.removeItem(key);
+  assert.equal(replacement.localStorage.getItem(key), null);
+  assert.equal(replacement.location.hash, fragment);
+  assert.equal(replacement.state, 'ready');
+  assert.equal(open(next).localStorage.getItem(key), null);
+  assert.equal(open({ backing }).localStorage.getItem(key), credential(firstRoom));
+  replacement.localStorage.setItem(key, credential(secondRoom));
+  assert.equal(open(next).localStorage.getItem(key), credential(secondRoom));
 });
 
 test('only a valid, same-room durable credential reports completion and strips the fragment', () => {

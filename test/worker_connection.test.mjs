@@ -9,7 +9,9 @@ const origin = 'https://relay.example:8443';
 const path = '/p/example-room';
 const query = '?roomId=example-room&auth=fixture';
 const socketUrl = 'wss://relay.example:8443/ws' + query;
+const pairingUrl = 'wss://relay.example:8443/ws/pair' + query;
 const accepted = JSON.stringify({ type: 'bridge.open', proto: 1, deviceId: 'fixture', resumed: false });
+const pairingAccepted = JSON.stringify({ type: 'pairing.accepted', deviceId: 'fixture', deviceCredential: 'fixture' });
 const stateKey = '__lremoteWorkerConnectionState';
 
 function fixture({ href = origin + path, top = true } = {}) {
@@ -95,12 +97,13 @@ test('only trusted bridge.open on the current authorized data socket reports onl
   assert.equal(page.state(), 'offline');
 });
 
-test('pairing, unscoped and other-room sockets cannot change the state', () => {
+test('unscoped and other-room sockets cannot change the state', () => {
   const page = fixture();
   const urls = [
-    'wss://relay.example:8443/ws/pair' + query,
     'wss://relay.example:8443/websocket' + query,
     'wss://relay.example:8443/ws?roomId=other-room&auth=fixture',
+    'wss://relay.example:8443/ws/pair?roomId=other-room&auth=fixture',
+    'wss://relay.example:8443/ws?roomId=example-room&roomId=other-room&auth=fixture',
     'wss://relay.example/ws' + query,
     'wss://other.example:8443/ws' + query,
     'ws://relay.example:8443/ws' + query,
@@ -114,6 +117,61 @@ test('pairing, unscoped and other-room sockets cannot change the state', () => {
   }
 });
 
+test('room missing takes precedence over a preceding socket error', () => {
+  for (const url of [socketUrl, pairingUrl]) {
+    const page = fixture();
+    const socket = new page.window.WebSocket(url);
+    socket.emit('error');
+    assert.equal(page.state(), 'offline');
+    socket.emit('close', { code: 4004, isTrusted: false });
+    assert.equal(page.state(), 'offline');
+    socket.emit('close', { code: 4004 });
+    assert.equal(page.state(), 'room-missing');
+  }
+});
+
+test('rejected and expired pairings become offline instead of connecting forever', () => {
+  for (const code of [1000, 1006, 4002, 4005]) {
+    const page = fixture();
+    const socket = new page.window.WebSocket(pairingUrl);
+    socket.emit('open');
+    socket.emit('message', { data: accepted });
+    assert.equal(page.state(), 'connecting');
+    socket.emit('close', { code });
+    assert.equal(page.state(), 'offline');
+  }
+});
+
+test('normal accepted pairing close waits for the authorized data connection', () => {
+  const page = fixture();
+  const pairing = new page.window.WebSocket(pairingUrl);
+  pairing.emit('open');
+  pairing.emit('message', { data: pairingAccepted });
+  pairing.emit('close', { code: 1000 });
+  assert.equal(page.state(), 'connecting');
+  const data = new page.window.WebSocket(socketUrl);
+  data.emit('open');
+  data.emit('message', { data: accepted });
+  assert.equal(page.state(), 'online');
+  data.emit('close', { code: 4004 });
+  assert.equal(page.state(), 'room-missing');
+});
+
+test('late or concurrent pairing messages cannot displace the current data socket', () => {
+  const page = fixture();
+  const pairing = new page.window.WebSocket(pairingUrl);
+  pairing.emit('open');
+  pairing.emit('message', { data: pairingAccepted });
+  const data = new page.window.WebSocket(socketUrl);
+  data.emit('open');
+  data.emit('message', { data: accepted });
+  pairing.emit('close', { code: 4004 });
+  const concurrent = new page.window.WebSocket(pairingUrl);
+  concurrent.emit('error');
+  concurrent.emit('close', { code: 4004 });
+  assert.equal(page.state(), 'online');
+});
+
 test('an earlier socket cannot change the latest socket status after retries', () => {
   const page = fixture();
   const first = new page.window.WebSocket(socketUrl);
@@ -121,7 +179,7 @@ test('an earlier socket cannot change the latest socket status after retries', (
   assert.equal(page.state(), 'offline');
   const second = new page.window.WebSocket(socketUrl);
   assert.equal(page.state(), 'connecting');
-  first.emit('close', { code: 4002 });
+  first.emit('close', { code: 4004 });
   assert.equal(page.state(), 'connecting');
   second.emit('open');
   second.emit('message', { data: accepted });

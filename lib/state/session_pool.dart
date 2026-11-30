@@ -125,18 +125,36 @@ class DeviceListNotifier extends Notifier<List<RemoteDevice>> {
     await _update(current.copyWith(clearCapability: true));
   });
 
-  Future<void> _saveReplacement(RemoteDevice target, RemoteDevice parsed) =>
-      _update(
-        RemoteDevice(
-          id: target.id,
-          baseUrl: parsed.baseUrl,
-          roomId: parsed.roomId,
-          capability: parsed.capability,
-          label: target.label.isNotEmpty ? target.label : parsed.label,
-          createdAt: target.createdAt,
-          pinned: target.pinned,
-        ),
-      );
+  Future<void> _saveReplacement(RemoteDevice target, RemoteDevice parsed) {
+    final previousUrl = Uri.tryParse(target.baseUrl);
+    final nextUrl = Uri.tryParse(parsed.baseUrl);
+    final sameWorker =
+        previousUrl != null &&
+        nextUrl != null &&
+        previousUrl.scheme == 'https' &&
+        nextUrl.scheme == 'https' &&
+        previousUrl.host.isNotEmpty &&
+        nextUrl.host.isNotEmpty &&
+        previousUrl.origin == nextUrl.origin;
+    final recoveryRooms = sameWorker && parsed.capability != null
+        ? {target.roomId, ...target.recoveryRoomIds}
+              .where((room) => room != parsed.roomId)
+              .take(2)
+              .toList(growable: false)
+        : const <String>[];
+    return _update(
+      RemoteDevice(
+        id: target.id,
+        baseUrl: parsed.baseUrl,
+        roomId: parsed.roomId,
+        capability: parsed.capability,
+        recoveryRoomIds: recoveryRooms,
+        label: target.label.isNotEmpty ? target.label : parsed.label,
+        createdAt: target.createdAt,
+        pinned: target.pinned,
+      ),
+    );
+  }
 
   Future<void> _update(RemoteDevice updated) async {
     await DeviceStore.instance.update(updated);
