@@ -2,7 +2,7 @@ name: zremote
 description: "LLink mobile companion for LCode Worker remote control."
 publish_to: 'none'
 
-version: 3.0.3+23
+version: 3.0.4+24
 
 environment:
   sdk: ^3.10.4
