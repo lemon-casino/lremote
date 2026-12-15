@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [3.0.6] - 2026-12-15
+
 - **代理加速中转重构**：HTTP/SOCKS5 本地 CONNECT 中转迁至独立后台 Isolate，启用双端 `TCP_NODELAY`、60 秒 IPv4 优先 DNS 缓存、直接 `Socket.listen` + 256 KiB 反压管线与优雅半关闭，并在「连接诊断」展示活跃连接数、失败数与最近握手耗时（`3d5060d`）。
 - **扫码后代理引导竞态与失效根因修复**：修复首次导入设备在「连接方式」抽屉打开期间提前直连消耗配对凭据，以及 `IndexedStack` 重排销毁 `ManagePage` 导致点击「使用代理/添加代理」被静默吞掉的问题；Android 显式校验 `ProxyController.setProxyOverride` 返回值防止静默直连泄漏，回前台自动重建失效中转（`3d5060d`）。
 - **远控协议对齐与客户端识别**：WebView 附带 `LLink/<版本>` User-Agent 供桌面端准确识别客户端类型；区分并展示桌面主动断开（`4009`，保留授权）与新连接接管（`4008 replaced by newer connection`）状态（`3d5060d`）。
