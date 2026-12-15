@@ -23,6 +23,8 @@ class WebViewProxy {
   DeviceProxyRelay? _relay;
   bool _overrideNeedsClear = false;
 
+  bool get isRelayClosed => _relay?.isClosed ?? false;
+
   Future<void> apply(WebViewProxyRoute? route) async {
     final previous = _relay;
     _relay = null;

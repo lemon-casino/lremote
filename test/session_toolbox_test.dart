@@ -70,6 +70,7 @@ void main() {
     await tester.tap(find.byKey(const Key('session-toolbox')));
     await tester.pumpAndSettle();
     expect(find.text(l10n.workerToolboxTitle), findsOneWidget);
+    expect(find.text(l10n.workerToolProxy), findsOneWidget);
     expect(find.text('福利中心'), findsNothing);
     expect(find.text('权益中心'), findsNothing);
     expect(find.text('额度中心'), findsNothing);
@@ -77,6 +78,7 @@ void main() {
     await tester.tap(find.text(l10n.workerToolDiagnostics));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text(l10n.diagnosticsRouteDirect), findsOneWidget);
     expect(find.text(l10n.roomIdShort(device.roomIdSuffix)), findsOneWidget);
     expect(find.text('https://relay.example:8443'), findsOneWidget);
     expect(

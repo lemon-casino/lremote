@@ -25,6 +25,39 @@ void main() {
     ));
   });
 
+  test('reads extended connection details including phase and boot state', () {
+    expect(
+      WorkerConnection.readDetails(
+        '["connecting",null,"waiting-confirm",null,null,false]',
+      ),
+      (
+        state: 'connecting',
+        desktopName: null,
+        phase: 'waiting-confirm',
+        closeCode: null,
+        bootError: null,
+        bootLoading: false,
+      ),
+    );
+    expect(
+      WorkerConnection.readDetails(
+        '["offline",null,"pairing-expired",4005,"script-error",true]',
+      ),
+      (
+        state: 'offline',
+        desktopName: null,
+        phase: 'pairing-expired',
+        closeCode: 4005,
+        bootError: 'script-error',
+        bootLoading: true,
+      ),
+    );
+    expect(
+      WorkerConnection.readDetailState,
+      isNot(matches(RegExp(r'(?<!:)//|/\*'))),
+    );
+  });
+
   test(
     'connection observer receives the origin and room without capability',
     () {

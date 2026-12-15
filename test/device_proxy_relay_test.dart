@@ -270,7 +270,9 @@ void main() {
       final client = await _client(relay);
       await client.write('CONNECT $_authority HTTP/1.1\r\n\r\n');
       await waiting.future;
+      expect(relay.isClosed, isFalse);
       await relay.close();
+      expect(relay.isClosed, isTrue);
       await connected.completed;
       expect(await client.input.moveNext(), isFalse);
     },

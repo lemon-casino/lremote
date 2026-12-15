@@ -13,7 +13,16 @@ import '../theme.dart';
 import 'section_label.dart';
 
 class ProxySettingsPage extends ConsumerWidget {
-  const ProxySettingsPage({super.key});
+  const ProxySettingsPage({
+    super.key,
+    this.preselectDeviceId,
+    this.enableForPreselected = false,
+    this.popOnSave = false,
+  });
+
+  final String? preselectDeviceId;
+  final bool enableForPreselected;
+  final bool popOnSave;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -24,7 +33,12 @@ class ProxySettingsPage extends ConsumerWidget {
       body: SafeArea(
         top: false,
         child: settings.when(
-          data: (value) => _ProxySettingsForm(initial: value),
+          data: (value) => _ProxySettingsForm(
+            initial: value,
+            preselectDeviceId: preselectDeviceId,
+            enableForPreselected: enableForPreselected,
+            popOnSave: popOnSave,
+          ),
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (_, _) => Center(
             child: Padding(
@@ -51,9 +65,17 @@ class ProxySettingsPage extends ConsumerWidget {
 }
 
 class _ProxySettingsForm extends ConsumerStatefulWidget {
-  const _ProxySettingsForm({required this.initial});
+  const _ProxySettingsForm({
+    required this.initial,
+    this.preselectDeviceId,
+    this.enableForPreselected = false,
+    this.popOnSave = false,
+  });
 
   final ProxySettings initial;
+  final String? preselectDeviceId;
+  final bool enableForPreselected;
+  final bool popOnSave;
 
   @override
   ConsumerState<_ProxySettingsForm> createState() => _ProxySettingsFormState();
@@ -61,7 +83,9 @@ class _ProxySettingsForm extends ConsumerStatefulWidget {
 
 class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
   final _formKey = GlobalKey<FormState>();
-  late bool _enabled = widget.initial.enabled;
+  late bool _enabled =
+      widget.initial.enabled ||
+      (widget.enableForPreselected && widget.preselectDeviceId != null);
   late ProxyKind _kind = widget.initial.kind;
   late final _host = TextEditingController(text: widget.initial.host);
   late final _port = TextEditingController(
@@ -69,7 +93,10 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
   );
   late final _username = TextEditingController(text: widget.initial.username);
   late final _password = TextEditingController(text: widget.initial.password);
-  late final _deviceIds = widget.initial.deviceIds.toSet();
+  late final _deviceIds = {
+    ...widget.initial.deviceIds,
+    if (widget.preselectDeviceId != null) widget.preselectDeviceId!,
+  };
   bool _saving = false;
   bool _testing = false;
   bool _showPassword = false;
@@ -113,6 +140,9 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
       await ref.read(proxySettingsProvider.notifier).save(settings);
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text(l10n.proxySettingsSaved)));
+      if (widget.popOnSave) {
+        Navigator.of(context).pop(true);
+      }
     } catch (_) {
       if (!mounted) return;
       messenger.showSnackBar(
@@ -275,7 +305,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                     onChanged: _busy
                         ? null
                         : (value) {
-                            if (value != null) _kind = value;
+                            if (value != null) setState(() => _kind = value);
                           },
                   ),
                   const SizedBox(height: 12),
@@ -288,11 +318,24 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
                       labelText: l10n.proxySettingsHost,
+                      hintText: l10n.proxySettingsHostHint,
                     ),
-                    validator: (value) =>
-                        _enabled && (value == null || value.trim().isEmpty)
-                        ? l10n.proxySettingsHostRequired
-                        : null,
+                    validator: (value) {
+                      if (!_enabled) return null;
+                      final trimmed = value?.trim() ?? '';
+                      if (trimmed.isEmpty) {
+                        return l10n.proxySettingsHostRequired;
+                      }
+                      final probe = ProxySettings(
+                        enabled: true,
+                        kind: _kind,
+                        host: trimmed,
+                        port: 8080,
+                      );
+                      return probe.hasValidAddress
+                          ? null
+                          : l10n.proxySettingsHostInvalid;
+                    },
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -303,6 +346,7 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                     textInputAction: TextInputAction.next,
                     decoration: InputDecoration(
                       labelText: l10n.proxySettingsPort,
+                      hintText: l10n.proxySettingsPortHint,
                     ),
                     validator: (value) {
                       if (!_enabled) return null;
@@ -378,6 +422,30 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                   ),
                   const SizedBox(height: 16),
                   SectionLabel(l10n.proxySettingsDevices),
+                  if (_enabled && devices.isNotEmpty && _deviceIds.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: context.zt.warn,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              l10n.proxySettingsNoSelectedDeviceHint,
+                              key: const Key('proxy-settings-no-device-hint'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: context.zt.warn,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (devices.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),

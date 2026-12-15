@@ -14,6 +14,8 @@ const accepted = JSON.stringify({ type: 'bridge.open', proto: 1, deviceId: 'fixt
 const pairingAccepted = JSON.stringify({ type: 'pairing.accepted', deviceId: 'fixture', deviceCredential: 'fixture' });
 const stateKey = '__lremoteWorkerConnectionState';
 const desktopNameKey = '__lremoteWorkerDesktopName';
+const phaseKey = '__lremoteWorkerConnectionPhase';
+const closeCodeKey = '__lremoteWorkerConnectionCloseCode';
 
 function fixture({ href = origin + path, top = true } = {}) {
   class Socket {
@@ -54,7 +56,15 @@ function fixture({ href = origin + path, top = true } = {}) {
   const install = vm.runInContext(script, context);
   const setup = () => install(origin, path, 'example-room');
   setup();
-  return { location, window, Socket, setup, state: () => window[stateKey] };
+  return {
+    location,
+    window,
+    Socket,
+    setup,
+    state: () => window[stateKey],
+    phase: () => window[phaseKey],
+    closeCode: () => window[closeCodeKey],
+  };
 }
 
 test('script has valid syntax and no comment delimiters', () => {
@@ -232,4 +242,79 @@ test('the observer only installs once per exact room main document', () => {
   assert.equal(page.state(), 'online');
   page.location.pathname = '/p/other-room';
   assert.equal(page.state(), 'offline');
+});
+
+test('tracks pairing and data phases, close codes, and boot errors', () => {
+  const page = fixture();
+  assert.equal(page.phase(), 'booting');
+  assert.equal(page.closeCode(), null);
+
+  page.window.__lremoteBootError = 'script-error';
+  assert.equal(page.phase(), 'boot-error');
+  delete page.window.__lremoteBootError;
+
+  const pair = new page.window.WebSocket(pairingUrl);
+  assert.equal(page.phase(), 'pairing-connecting');
+  pair.emit('open');
+  assert.equal(page.phase(), 'waiting-confirm');
+  pair.emit('message', { data: pairingAccepted });
+  assert.equal(page.phase(), 'bridging');
+  pair.emit('close', { code: 1000 });
+  assert.equal(page.state(), 'connecting');
+  assert.equal(page.phase(), 'bridging');
+  assert.equal(page.closeCode(), 1000);
+
+  const data = new page.window.WebSocket(socketUrl);
+  assert.equal(page.phase(), 'bridging');
+  assert.equal(page.closeCode(), null);
+  data.emit('open');
+  data.emit('message', { data: accepted });
+  assert.equal(page.phase(), 'online');
+
+  data.emit('close', { code: 4007, reason: 'device revoked' });
+  assert.equal(page.state(), 'offline');
+  assert.equal(page.phase(), 'revoked');
+  assert.equal(page.closeCode(), 4007);
+
+  const retry = new page.window.WebSocket(socketUrl);
+  retry.emit('close', { code: 1013 });
+  assert.equal(page.phase(), 'host-reconnecting');
+  assert.equal(page.closeCode(), 1013);
+
+  const expired = new page.window.WebSocket(pairingUrl);
+  expired.emit('close', { code: 4005 });
+  assert.equal(page.phase(), 'pairing-expired');
+  assert.equal(page.closeCode(), 4005);
+
+  const rejected = new page.window.WebSocket(pairingUrl);
+  rejected.emit('open');
+  rejected.emit('message', { data: JSON.stringify({ type: 'pairing.rejected' }) });
+  assert.equal(page.phase(), 'pairing-rejected');
+  rejected.emit('close', { code: 1000 });
+  assert.equal(page.phase(), 'pairing-rejected');
+});
+
+test('Reflect.construct passes native WebSocket as newTarget rather than the Proxy', () => {
+  const seenTargets = [];
+  class NativeSocket {
+    static OPEN = 1;
+    constructor(url) {
+      seenTargets.push(new.target);
+      this.url = new URL(url).href;
+      this.readyState = 0;
+    }
+    addEventListener() {}
+    removeEventListener() {}
+  }
+  const location = new URL(origin + path);
+  const window = { WebSocket: NativeSocket };
+  window.top = window;
+  const context = vm.createContext({ window, URL, location });
+  const install = vm.runInContext(script, context);
+  install(origin, path, 'example-room');
+  const sock = new window.WebSocket(pairingUrl);
+  assert.ok(sock instanceof NativeSocket);
+  assert.ok(sock instanceof window.WebSocket);
+  assert.equal(seenTargets.length, 1);
+  assert.equal(seenTargets[0], NativeSocket);
 });

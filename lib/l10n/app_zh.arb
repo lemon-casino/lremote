@@ -815,5 +815,96 @@
   "platformLimitsOhosKeepaliveBody": "回到应用后可恢复工作区连接。",
   "@platformLimitsOhosKeepaliveBody": {
     "description": "HarmonyOS background session recovery"
+  },
+  "proxySettingsHostInvalid": "主机名格式无效，请填写域名或 IP，勿包含 http:// 或路径。",
+  "proxySettingsHostHint": "例如 127.0.0.1 或 proxy.example.com",
+  "proxySettingsPortHint": "例如 7890",
+  "proxySettingsNoSelectedDeviceHint": "尚未勾选任何设备，代理开关暂不会对设备生效。",
+  "proxyBadgeLabel": "代理",
+  "directBadgeLabel": "直连",
+  "postAddProxyTitle": "选择连接方式（可选）",
+  "postAddProxySubtitle": "「{host}」通过中转节点连接。如果直连较慢或卡住，可选择使用代理加速，也可直接连接。",
+  "@postAddProxySubtitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "postAddProxyUseSaved": "使用代理连接",
+  "postAddProxyDirect": "直接连接",
+  "postAddProxyAdd": "添加代理加速（可选）",
+  "postAddProxyEdit": "修改代理设置",
+  "postAddProxySavedSummary": "{protocol} {host}:{port}",
+  "@postAddProxySavedSummary": {
+    "placeholders": {
+      "protocol": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      },
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "workerToolProxy": "代理设置",
+  "sessionPhaseLoadingPercent": "正在加载工作区（{percent}%）",
+  "@sessionPhaseLoadingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionPhaseBooting": "正在启动工作区脚本…",
+  "sessionPhasePairingConnecting": "正在连接配对通道…",
+  "sessionPhaseWaitingConfirm": "等待电脑端确认授权（请在电脑 LCode 点击「允许」）",
+  "sessionPhaseBridging": "授权已通过，正在接入工作区…",
+  "sessionPhaseHostReconnecting": "电脑端暂时离线，正在自动重连…",
+  "sessionPhaseRoomMissing": "找不到此房间，请确认电脑端已开启远控",
+  "sessionPhasePairingExpired": "配对链接已失效，请刷新二维码后更新链接",
+  "sessionPhasePairingRejected": "电脑端已拒绝此设备的配对请求",
+  "sessionPhaseRevoked": "此设备授权已被撤销，请重新配对",
+  "sessionPhaseRoomStopped": "电脑端已停止远程控制",
+  "sessionPhaseRoomBusy": "电脑端连接数已满，请稍后重试",
+  "sessionPhaseOffline": "远程连接已断开",
+  "sessionSlowLoadHint": "加载较慢？开启代理可加速中转访问",
+  "sessionEnableProxyNow": "开启代理",
+  "sessionConfigureProxy": "设置代理",
+  "sessionAssetLoadFailed": "工作区核心脚本或样式加载失败，可能是当前网络到中转节点不稳定。",
+  "sessionBootStalledDetail": "页面脚本长时间未完成启动，已停止空等。请检查网络、尝试开启代理加速或重试。",
+  "sessionRendererGone": "系统 WebView 渲染进程已重置，请点击重试恢复。",
+  "diagnosticsRouteDirect": "网络路径：直连",
+  "diagnosticsRouteProxy": "网络路径：代理（{protocol} {host}:{port}）",
+  "@diagnosticsRouteProxy": {
+    "placeholders": {
+      "protocol": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      },
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsPhaseLine": "当前阶段：{phase}",
+  "@diagnosticsPhaseLine": {
+    "placeholders": {
+      "phase": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticsCloseCodeLine": "连接关闭码：{code}",
+  "@diagnosticsCloseCodeLine": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
   }
 }

@@ -11,6 +11,7 @@ import 'package:zremote/services/webview_proxy.dart';
 import 'package:zremote/state/keepalive.dart';
 import 'package:zremote/state/proxy_settings.dart' as settings;
 import 'package:zremote/state/session_pool.dart';
+import 'package:zremote/state/session_status.dart';
 import 'package:zremote/ui/app_shell.dart';
 import 'package:zremote/ui/session_view.dart';
 
@@ -158,5 +159,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(message, findsNothing);
     expect(tester.widget<SessionView>(_sessions).device.id, _selected.id);
+  }, variant: _withoutNativeWebView);
+
+  testWidgets('返回设备库保留当前隔离代理会话与状态，切到直连设备时再清除代理', (tester) async {
+    final install = Completer<void>();
+    final clear = Completer<void>();
+    final control = _ControlledProxy([install, clear]);
+    await _pumpShell(tester, control);
+
+    install.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<SessionView>(_sessions).device.id, _selected.id);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AppShell)),
+    );
+    container
+        .read(sessionStatusProvider.notifier)
+        .report(_selected.id, SessionStatus.online);
+    await tester.pump();
+
+    // 返回设备库（ManagePage）不应卸载当前代理会话，也不应把状态清空为未知。
+    container.read(activeTabProvider.notifier).set(2);
+    await tester.pumpAndSettle();
+    expect(control.routes, hasLength(1));
+    expect(tester.widget<SessionView>(_sessions).device.id, _selected.id);
+    expect(
+      container.read(sessionStatusProvider)[_selected.id],
+      SessionStatus.online,
+    );
+
+    // 切换到另一台直连设备时，必须先卸载代理会话再清除原生代理。
+    container.read(activeTabProvider.notifier).set(1);
+    await tester.pump();
+    await tester.pump();
+    expect(control.routes, hasLength(2));
+    expect(control.routes.last, isNull);
+    expect(control.sessionCountsWhenApplied, [0, 0]);
+    expect(_sessions, findsNothing);
+
+    clear.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<SessionView>(_sessions).device.id, _direct.id);
   }, variant: _withoutNativeWebView);
 }

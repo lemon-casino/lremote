@@ -528,5 +528,96 @@
   "platformLimitsOhosKeepaliveBody": "Return to the app to restore the workspace connection.",
   "@platformLimitsOhosKeepaliveBody": {
     "description": "HarmonyOS background session recovery"
+  },
+  "proxySettingsHostInvalid": "Invalid host format. Enter a hostname or IP without http:// or a path.",
+  "proxySettingsHostHint": "e.g. 127.0.0.1 or proxy.example.com",
+  "proxySettingsPortHint": "e.g. 7890",
+  "proxySettingsNoSelectedDeviceHint": "No devices selected yet. Proxy will not take effect until at least one device is checked.",
+  "proxyBadgeLabel": "Proxy",
+  "directBadgeLabel": "Direct",
+  "postAddProxyTitle": "Connection mode (optional)",
+  "postAddProxySubtitle": "\"{host}\" connects through a relay. You can optionally use a proxy to speed up loading, or connect directly.",
+  "@postAddProxySubtitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "postAddProxyUseSaved": "Connect via proxy",
+  "postAddProxyDirect": "Connect directly",
+  "postAddProxyAdd": "Add proxy to accelerate (optional)",
+  "postAddProxyEdit": "Edit proxy settings",
+  "postAddProxySavedSummary": "{protocol} {host}:{port}",
+  "@postAddProxySavedSummary": {
+    "placeholders": {
+      "protocol": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      },
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "workerToolProxy": "Proxy settings",
+  "sessionPhaseLoadingPercent": "Loading workspace ({percent}%)",
+  "@sessionPhaseLoadingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionPhaseBooting": "Starting workspace scripts…",
+  "sessionPhasePairingConnecting": "Connecting to pairing relay…",
+  "sessionPhaseWaitingConfirm": "Waiting for desktop approval (click Allow in LCode)",
+  "sessionPhaseBridging": "Approved, connecting to workspace…",
+  "sessionPhaseHostReconnecting": "Desktop temporarily offline, reconnecting…",
+  "sessionPhaseRoomMissing": "Room not found. Make sure Remote Control is on.",
+  "sessionPhasePairingExpired": "Pairing link expired. Refresh the QR code and update the link.",
+  "sessionPhasePairingRejected": "Desktop rejected this device's pairing request.",
+  "sessionPhaseRevoked": "Device access was revoked. Please pair again.",
+  "sessionPhaseRoomStopped": "Remote Control was stopped on desktop.",
+  "sessionPhaseRoomBusy": "Desktop is busy with another connection. Retry later.",
+  "sessionPhaseOffline": "Remote connection disconnected.",
+  "sessionSlowLoadHint": "Loading slowly? Enable a proxy to accelerate relay access",
+  "sessionEnableProxyNow": "Enable proxy",
+  "sessionConfigureProxy": "Set proxy",
+  "sessionAssetLoadFailed": "Failed to load core workspace scripts or styles. Your network route to the relay may be unstable.",
+  "sessionBootStalledDetail": "Workspace startup stalled. Check your network, try enabling a proxy, or retry.",
+  "sessionRendererGone": "The WebView renderer process stopped. Tap Retry to recover.",
+  "diagnosticsRouteDirect": "Network route: Direct",
+  "diagnosticsRouteProxy": "Network route: Proxy ({protocol} {host}:{port})",
+  "@diagnosticsRouteProxy": {
+    "placeholders": {
+      "protocol": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      },
+      "port": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsPhaseLine": "Current stage: {phase}",
+  "@diagnosticsPhaseLine": {
+    "placeholders": {
+      "phase": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticsCloseCodeLine": "Close code: {code}",
+  "@diagnosticsCloseCodeLine": {
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
   }
 }

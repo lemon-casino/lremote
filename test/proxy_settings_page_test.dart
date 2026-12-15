@@ -262,4 +262,97 @@ void main() {
     expect(saved.password, ' password with spaces ');
     expect(saved.deviceIds, {'laptop'});
   });
+
+  testWidgets('主机格式校验、协议切换刷新与空设备提示生效', (tester) async {
+    final recorder = _ProxySettingsRecorder();
+    final device = RemoteDevice(
+      id: 'desk',
+      baseUrl: 'https://example.invalid/p/desk-room',
+      roomId: 'desk-room',
+      label: '工作站',
+      createdAt: DateTime(2026),
+    );
+    await _open(tester, recorder, devices: [device]);
+    await tester.tap(_control('enabled'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('proxy-settings-no-device-hint')),
+      findsOneWidget,
+    );
+
+    await _enter(tester, 'host', 'http://proxy.example');
+    await _enter(tester, 'port', '7890');
+    await _save(tester);
+    expect(recorder.saved, isEmpty);
+    expect(find.textContaining('勿包含 http://'), findsOneWidget);
+
+    // 切换协议到 SOCKS5 后，仅填用户名应立刻触发 SOCKS5 密码校验。
+    await tester.ensureVisible(_control('kind'));
+    await tester.tap(_control('kind'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SOCKS5').last);
+    await tester.pumpAndSettle();
+    await _enter(tester, 'host', '127.0.0.1');
+    await _enter(tester, 'username', 'user');
+    await _save(tester);
+    expect(recorder.saved, isEmpty);
+    expect(find.text('填写 SOCKS5 用户名时需同时填写密码。'), findsOneWidget);
+  });
+
+  testWidgets('预选设备入口自动启用并保存后自动返回', (tester) async {
+    final recorder = _ProxySettingsRecorder();
+    final device = RemoteDevice(
+      id: 'fresh-dev',
+      baseUrl: 'https://example.invalid/p/fresh-room',
+      roomId: 'fresh-room',
+      label: '新电脑',
+      createdAt: DateTime(2026),
+    );
+    bool? poppedResult;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          proxySettingsProvider.overrideWith(() => recorder),
+          deviceListProvider.overrideWith(() => _DeviceList([device])),
+        ],
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => FilledButton(
+              onPressed: () async {
+                poppedResult = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute<bool>(
+                    builder: (_) => const ProxySettingsPage(
+                      preselectDeviceId: 'fresh-dev',
+                      enableForPreselected: true,
+                      popOnSave: true,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('打开代理'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开代理'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const Key('proxy-settings-no-device-hint')),
+      findsNothing,
+    );
+    await _enter(tester, 'host', '127.0.0.1');
+    await _enter(tester, 'port', '7890');
+    await _save(tester);
+
+    expect(poppedResult, isTrue);
+    expect(recorder.saved.single.enabled, isTrue);
+    expect(recorder.saved.single.deviceIds, {'fresh-dev'});
+    expect(find.text('打开代理'), findsOneWidget);
+  });
 }

@@ -15,7 +15,7 @@ Future<WorkerTool?> showWorkerToolbox({
       final l10n = AppLocalizations.of(sheetContext)!;
       final theme = sheetContext.zt;
       final hasRemoteTools = tools.any(
-        (tool) => tool != WorkerTool.diagnostics,
+        (tool) => tool != WorkerTool.diagnostics && tool != WorkerTool.proxy,
       );
       return SingleChildScrollView(
         child: Column(
@@ -69,6 +69,7 @@ Widget _toolTile(BuildContext context, WorkerTool tool, AppLocalizations l10n) {
       Icons.extension_outlined,
       l10n.workerToolResources,
     ),
+    WorkerTool.proxy => (Icons.alt_route_rounded, l10n.workerToolProxy),
     WorkerTool.diagnostics => (
       Icons.troubleshoot_outlined,
       l10n.workerToolDiagnostics,

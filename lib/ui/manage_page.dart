@@ -11,6 +11,7 @@ import '../services/keepalive.dart';
 import '../services/link_builder.dart';
 import '../state/app_lifecycle.dart';
 import '../state/behavior.dart';
+import '../state/proxy_settings.dart';
 import '../state/session_pool.dart';
 import '../state/keepalive.dart';
 import '../state/session_status.dart';
@@ -19,6 +20,8 @@ import '../models/device_label.dart';
 import 'bevel_card.dart';
 import 'haptics.dart';
 import 'inlaid_well.dart';
+import 'proxy_prompt_sheet.dart';
+import 'proxy_settings_page.dart';
 import 'section_label.dart';
 import 'sheet_shell.dart';
 import 'showcase_bits.dart';
@@ -81,7 +84,7 @@ class ManagePage extends ConsumerWidget {
                   SectionLabel(l10n.manageTitle),
                   if (devices.isEmpty)
                     _EmptyHint(
-                      onScan: () => _openScanner(context),
+                      onScan: () => _openScanner(context, ref),
                       onPaste: () => _showPasteDialog(context, ref),
                     )
                   else ...[
@@ -203,19 +206,22 @@ class ManagePage extends ConsumerWidget {
     if (action == null || !context.mounted) return;
     switch (action) {
       case 'scan':
-        await _openScanner(context);
+        await _openScanner(context, ref);
       case 'paste':
         await _showPasteDialog(context, ref);
     }
   }
 
-  static Future<void> _openScanner(BuildContext context) async {
-    await Navigator.of(context).push(
+  static Future<void> _openScanner(BuildContext context, WidgetRef ref) async {
+    final scanned = await Navigator.of(context).push<RemoteDevice>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => const ScannerPage(),
       ),
     );
+    if (scanned != null && context.mounted) {
+      await _addDevice(context, ref, scanned);
+    }
   }
 
   static Future<void> _showPasteDialog(
@@ -452,14 +458,19 @@ Future<void> _addDevice(
   final updated = ref.read(deviceListProvider);
   final saved = findDuplicateRoom(updated, device);
   if (saved == null) return;
-  ref.read(activeTabProvider.notifier).set(updated.indexOf(saved));
   if (duplicate != null) {
+    ref.read(activeTabProvider.notifier).set(updated.indexOf(saved));
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(l10n.importDuplicate(saved.displayName(l10n)))),
     );
-  } else {
-    ZrHaptics.success();
+    return;
   }
+  ZrHaptics.success();
+  await showPostAddProxyPrompt(context, ref, saved);
+  if (!context.mounted) return;
+  final latest = ref.read(deviceListProvider);
+  final index = latest.indexWhere((d) => d.id == saved.id);
+  if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
 }
 
 const _maxPairingLinkLength = 512;
@@ -1188,6 +1199,8 @@ class _DeviceCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(sessionStatusProvider)[device.id];
+    final proxy = ref.watch(proxySettingsProvider).asData?.value;
+    final proxyEnabled = proxy?.appliesTo(device.id) ?? false;
     final isActiveTab =
         ref.watch(activeTabProvider) ==
         ref.watch(deviceListProvider).indexOf(device);
@@ -1291,6 +1304,43 @@ class _DeviceCard extends ConsumerWidget {
                               color: chipColor,
                               withLed: true,
                             ),
+                            if (proxyEnabled)
+                              Container(
+                                key: ValueKey(
+                                  'device-proxy-badge-${device.id}',
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: zt.accentSubtle,
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(
+                                    color: zt.accentBorder,
+                                    width: 0.7,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.alt_route_rounded,
+                                      size: 10.5,
+                                      color: zt.accent,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      l10n.proxyBadgeLabel,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        color: zt.accent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             Text(
                               l10n.roomIdShort(device.roomIdSuffix),
                               style: TextStyle(fontSize: 11, color: zt.textLo),
@@ -1346,6 +1396,15 @@ class _DeviceCard extends ConsumerWidget {
                                 ref,
                                 device,
                               );
+                            case 'proxy':
+                              await Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => ProxySettingsPage(
+                                    preselectDeviceId: device.id,
+                                    popOnSave: true,
+                                  ),
+                                ),
+                              );
                             case 'delete':
                               await _confirmDelete(context, ref);
                           }
@@ -1376,6 +1435,20 @@ class _DeviceCard extends ConsumerWidget {
                                 ),
                                 const SizedBox(width: 10),
                                 Text(l10n.menuReplace),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'proxy',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.alt_route_rounded,
+                                  size: 17,
+                                  color: zt.textLo,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(l10n.proxySettingsTitle),
                               ],
                             ),
                           ),
@@ -1540,6 +1613,12 @@ class _DeviceCard extends ConsumerWidget {
               margin: const EdgeInsets.symmetric(horizontal: 14),
               color: zt.hairline,
             ),
+            entry('proxy', Icons.alt_route_rounded, l10n.proxySettingsTitle),
+            Container(
+              height: 1,
+              margin: const EdgeInsets.symmetric(horizontal: 14),
+              color: zt.hairline,
+            ),
             entry('copy', Icons.link_rounded, l10n.uxCopyLink),
             Container(
               height: 1,
@@ -1566,6 +1645,15 @@ class _DeviceCard extends ConsumerWidget {
             .setPinned(device.id, !pinned);
       case 'replace':
         await ManagePage.showReplacePairingLink(context, ref, device);
+      case 'proxy':
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ProxySettingsPage(
+              preselectDeviceId: device.id,
+              popOnSave: true,
+            ),
+          ),
+        );
       case 'copy':
         ZrHaptics.tap();
         final url = Uri.parse(device.baseUrl).removeFragment().toString();
@@ -2130,8 +2218,12 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
     }
 
     _navigating = true;
-    await _addDevice(context, ref, device);
-    if (mounted) Navigator.of(context).pop();
+    // L21: pop scanner first so camera stops before showing the optional proxy sheet.
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(device);
+    } else {
+      await _addDevice(context, ref, device);
+    }
   }
 }
 

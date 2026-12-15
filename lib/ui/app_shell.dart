@@ -16,6 +16,8 @@ import '../state/session_pool.dart';
 import '../state/session_status.dart';
 import '../theme.dart';
 import 'manage_page.dart';
+import 'proxy_prompt_sheet.dart';
+import 'proxy_settings_page.dart';
 import 'settings_page.dart';
 import 'session_view.dart';
 import 'haptics.dart';
@@ -40,6 +42,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   WebViewProxyRoute? _requestedProxy;
   Future<bool>? _proxyChange;
   ({bool isolated, bool ready, String? activeId})? _sessionAvailability;
+  String? _keptIsolatedDeviceId;
 
   @override
   void initState() {
@@ -106,11 +109,17 @@ class _AppShellState extends ConsumerState<AppShell> {
       await ref.read(deviceListProvider.notifier).add(device);
       if (!mounted) return;
       final saved = findDuplicateRoom(ref.read(deviceListProvider), device);
-      if (saved != null) _jumpTo(saved.id);
+      if (saved != null) {
+        if (duplicate == null) {
+          ZrHaptics.success();
+          await showPostAddProxyPrompt(context, ref, saved);
+          if (!mounted) return;
+        }
+        _jumpTo(saved.id);
+      }
       if (duplicate != null && saved != null) {
         _shellSnack((l10n) => l10n.importDuplicate(saved.displayName(l10n)));
       }
-      ZrHaptics.success();
     } catch (_) {
       _shellSnack((l10n) => l10n.importFailed);
     } finally {
@@ -189,9 +198,30 @@ class _AppShellState extends ConsumerState<AppShell> {
     final activeDevice = active < devices.length ? devices[active] : null;
     final proxy = proxyState.asData?.value;
     final isolated = proxy != null && devices.any((d) => proxy.appliesTo(d.id));
+    if (!isolated) {
+      _keptIsolatedDeviceId = null;
+    } else if (activeDevice != null) {
+      _keptIsolatedDeviceId = activeDevice.id;
+    } else if (_keptIsolatedDeviceId != null &&
+        !devices.any((d) => d.id == _keptIsolatedDeviceId)) {
+      _keptIsolatedDeviceId = null;
+    }
+    // Returning to ManagePage does not mount any WebView; keep the single
+    // isolated session alive so its online status stays accurate and re-entry
+    // is instant, while still tearing down before switching devices or routes.
+    RemoteDevice? retainedDevice = activeDevice;
+    if (retainedDevice == null && isolated && _keptIsolatedDeviceId != null) {
+      for (final d in devices) {
+        if (d.id == _keptIsolatedDeviceId) {
+          retainedDevice = d;
+          break;
+        }
+      }
+    }
     final needsProxy =
-        activeDevice != null && (proxy?.appliesTo(activeDevice.id) ?? false);
-    final worker = needsProxy ? Uri.tryParse(activeDevice.baseUrl) : null;
+        retainedDevice != null &&
+        (proxy?.appliesTo(retainedDevice.id) ?? false);
+    final worker = needsProxy ? Uri.tryParse(retainedDevice.baseUrl) : null;
     final WebViewProxyRoute? route =
         proxy != null && worker != null && proxy.isValid
         ? (
@@ -203,7 +233,10 @@ class _AppShellState extends ConsumerState<AppShell> {
             password: proxy.password,
           )
         : null;
-    if (_requestedProxy != route) _requestProxy(route);
+    if (_requestedProxy != route ||
+        (route != null && _webViewProxy.isRelayClosed)) {
+      _requestProxy(route);
+    }
 
     return Scaffold(
       body: SafeArea(
@@ -219,10 +252,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                 (needsProxy && route == null) ||
                 (!routePending && snapshot.data == false);
             final ready = !failed && proxy != null && !routePending;
-            _forgetSuspendedSessions(isolated, activeDevice?.id, ready);
+            _forgetSuspendedSessions(isolated, retainedDevice?.id, ready);
             final sessionPanes = <Widget>[
               for (final d in devices)
-                if (ready && (!isolated || d.id == activeDevice?.id))
+                if (ready && (!isolated || d.id == retainedDevice?.id))
                   SessionView(key: ValueKey(d.id), device: d)
                 else if (d.id == activeDevice?.id)
                   _ProxySessionPlaceholder(
@@ -234,6 +267,14 @@ class _AppShellState extends ConsumerState<AppShell> {
                         setState(() => _requestProxy(route));
                       }
                     },
+                    onOpenProxy: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ProxySettingsPage(
+                          preselectDeviceId: d.id,
+                          popOnSave: true,
+                        ),
+                      ),
+                    ),
                     onManage: () => ref
                         .read(activeTabProvider.notifier)
                         .set(devices.length),
@@ -293,11 +334,13 @@ class _ProxySessionPlaceholder extends StatelessWidget {
   const _ProxySessionPlaceholder({
     required this.error,
     required this.onRetry,
+    required this.onOpenProxy,
     required this.onManage,
   });
 
   final bool error;
   final VoidCallback onRetry;
+  final VoidCallback onOpenProxy;
   final VoidCallback onManage;
 
   @override
@@ -311,7 +354,18 @@ class _ProxySessionPlaceholder extends StatelessWidget {
           children: [
             if (error) ...[
               Text(l10n.proxySettingsRouteFailed, textAlign: TextAlign.center),
-              TextButton(onPressed: onRetry, child: Text(l10n.retry)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  TextButton(onPressed: onRetry, child: Text(l10n.retry)),
+                  TextButton(
+                    onPressed: onOpenProxy,
+                    child: Text(l10n.proxySettingsTitle),
+                  ),
+                ],
+              ),
             ] else
               const CircularProgressIndicator(),
             TextButton(onPressed: onManage, child: Text(l10n.manageTitle)),

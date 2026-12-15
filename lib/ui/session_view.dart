@@ -13,10 +13,15 @@ import '../services/platform_caps.dart';
 import '../services/worker_connection.dart';
 import '../services/worker_toolbox.dart';
 import '../services/worker_webview.dart';
+import '../state/proxy_settings.dart' as proxy_state;
 import '../state/session_pool.dart';
 import '../state/session_status.dart';
+import '../theme.dart';
 import 'haptics.dart';
 import 'manage_page.dart';
+import 'proxy_prompt_sheet.dart';
+import 'proxy_settings_page.dart';
+import 'status_led.dart';
 import 'worker_toolbox_sheet.dart';
 
 final _documentStartSupported = FutureProvider<bool>((ref) async {
@@ -42,6 +47,8 @@ class SessionView extends ConsumerStatefulWidget {
 
 class _SessionViewState extends ConsumerState<SessionView> {
   static const _scriptTimeout = Duration(seconds: 3);
+  static const _slowLoadThreshold = Duration(seconds: 6);
+  static const _bootStallThreshold = Duration(seconds: 5);
 
   late RemoteDevice _entry = widget.device;
   late WorkerWebView? _room = WorkerWebView.forDevice(_entry);
@@ -49,6 +56,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
   SessionStatus _status = SessionStatus.loading;
   Timer? _pairingProbe;
   Timer? _connectionProbe;
+  Timer? _slowLoadTimer;
   int _documentGeneration = 0;
   int? _checkingConnectionGeneration;
   int _webViewKey = 0;
@@ -57,6 +65,13 @@ class _SessionViewState extends ConsumerState<SessionView> {
   bool _retryUsed = false;
   bool _toolboxOpen = false;
   bool _roomMissing = false;
+  int _loadProgress = 0;
+  String? _phase;
+  int? _closeCode;
+  String? _errorDetail;
+  bool _slowLoadHint = false;
+  bool _assetLoadFailed = false;
+  DateTime? _loadStoppedAt;
 
   @override
   void initState() {
@@ -80,8 +95,16 @@ class _SessionViewState extends ConsumerState<SessionView> {
       _controller = null;
       _stopProbe();
       _stopConnectionProbe();
+      _cancelSlowLoadTimer();
       _retryUsed = false;
       _roomMissing = false;
+      _loadProgress = 0;
+      _phase = null;
+      _closeCode = null;
+      _errorDetail = null;
+      _slowLoadHint = false;
+      _assetLoadFailed = false;
+      _loadStoppedAt = null;
       _status = SessionStatus.loading;
       _webViewKey++;
     }
@@ -91,6 +114,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
   void dispose() {
     _stopProbe();
     _stopConnectionProbe();
+    _cancelSlowLoadTimer();
     super.dispose();
   }
 
@@ -99,12 +123,37 @@ class _SessionViewState extends ConsumerState<SessionView> {
     _pairingProbe = null;
   }
 
-  void _report(SessionStatus status) {
+  void _cancelSlowLoadTimer() {
+    _slowLoadTimer?.cancel();
+    _slowLoadTimer = null;
+  }
+
+  void _armSlowLoadTimer() {
+    _cancelSlowLoadTimer();
+    _slowLoadTimer = Timer(_slowLoadThreshold, () {
+      if (!mounted) return;
+      final live = ref.read(sessionStatusProvider)[widget.device.id] ?? _status;
+      if (live == SessionStatus.online ||
+          _status == SessionStatus.error ||
+          _phase == 'waiting-confirm') {
+        return;
+      }
+      if (!_slowLoadHint) setState(() => _slowLoadHint = true);
+    });
+  }
+
+  void _report(SessionStatus status, {String? errorDetail}) {
     if (!mounted) return;
-    if (_status != status || _roomMissing) {
+    if (_status != status || _roomMissing || errorDetail != _errorDetail) {
       setState(() {
         _status = status;
         _roomMissing = false;
+        if (status == SessionStatus.error) {
+          _errorDetail = errorDetail;
+          _slowLoadHint = false;
+        } else if (status == SessionStatus.loading) {
+          _errorDetail = null;
+        }
       });
     }
     ref.read(sessionStatusProvider.notifier).report(widget.device.id, status);
@@ -115,19 +164,46 @@ class _SessionViewState extends ConsumerState<SessionView> {
       identical(controller, _controller) &&
       (generation == null || generation == _documentGeneration);
 
+  bool _isCriticalAsset(Uri? url) {
+    final room = _room;
+    if (room == null || url == null) return false;
+    if (url.origin != room.url.origin) return false;
+    final path = url.path;
+    return path.startsWith('/assets/') &&
+        (path.endsWith('.js') ||
+            path.endsWith('.mjs') ||
+            path.endsWith('.css'));
+  }
+
+  String? _safeErrorDetail(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.contains('://') || trimmed.contains('#')) return null;
+    return trimmed.length <= 120 ? trimmed : trimmed.substring(0, 120);
+  }
+
   void _loadStarted(InAppWebViewController controller, Uri? url) {
     if (!_isCurrent(controller)) return;
     _stopProbe();
     _stopConnectionProbe();
+    _loadProgress = 0;
+    _phase = 'booting';
+    _closeCode = null;
+    _slowLoadHint = false;
+    _assetLoadFailed = false;
+    _loadStoppedAt = null;
     _report(SessionStatus.loading);
+    _armSlowLoadTimer();
     if (_room?.matchesRoom(url) == true) _startConnectionProbe(controller);
   }
 
-  void _loadFailed(InAppWebViewController controller) {
+  void _loadFailed(InAppWebViewController controller, {String? detail}) {
     if (!_isCurrent(controller)) return;
     _stopProbe();
     _stopConnectionProbe();
-    _report(SessionStatus.error);
+    _cancelSlowLoadTimer();
+    _report(SessionStatus.error, errorDetail: detail);
   }
 
   Future<void> _loadStopped(InAppWebViewController controller, Uri? url) async {
@@ -149,7 +225,11 @@ class _SessionViewState extends ConsumerState<SessionView> {
         _loadFailed(controller);
         return;
       }
-      setState(() => _status = SessionStatus.ready);
+      _loadStoppedAt = DateTime.now();
+      setState(() {
+        _status = SessionStatus.ready;
+        _loadProgress = 100;
+      });
       final status = ref.read(sessionStatusProvider)[widget.device.id];
       if (status == null || status == SessionStatus.loading) {
         ref
@@ -179,7 +259,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
   void _startConnectionProbe(InAppWebViewController controller) {
     if (_connectionProbe != null) return;
     final generation = _documentGeneration;
-    _connectionProbe = Timer.periodic(const Duration(seconds: 2), (_) {
+    _connectionProbe = Timer.periodic(const Duration(milliseconds: 1500), (_) {
       unawaited(_checkConnection(controller, generation));
     });
   }
@@ -195,24 +275,71 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
     _checkingConnectionGeneration = generation;
     try {
+      final l10n = AppLocalizations.of(context);
       final source = widget.device;
       final result = await controller
-          .evaluateJavascript(source: WorkerConnection.readState)
+          .evaluateJavascript(source: WorkerConnection.readDetailState)
           .timeout(_scriptTimeout);
       if (!_isCurrent(controller, generation)) return;
-      final (:state, :desktopName) = WorkerConnection.readSnapshot(result);
-      if (_status == SessionStatus.loading && state != 'room-missing') return;
+      final details = WorkerConnection.readDetails(result);
+      final nextPhase = details.phase;
+      final nextCloseCode = details.closeCode;
+
+      if (details.bootError != null && details.state != 'online') {
+        _loadFailed(controller, detail: l10n?.sessionAssetLoadFailed);
+        return;
+      }
+
+      if (details.bootLoading &&
+          details.state != 'online' &&
+          (nextPhase == null || nextPhase == 'booting')) {
+        if (_assetLoadFailed) {
+          _loadFailed(controller, detail: l10n?.sessionAssetLoadFailed);
+          return;
+        }
+        final stoppedAt = _loadStoppedAt;
+        if (stoppedAt != null &&
+            DateTime.now().difference(stoppedAt) >= _bootStallThreshold) {
+          _loadFailed(controller, detail: l10n?.sessionBootStalledDetail);
+          return;
+        }
+      }
+
+      final state = details.state;
+      final desktopName = details.desktopName;
+      final reachedInteractive =
+          state == 'online' || nextPhase == 'waiting-confirm';
+      if (reachedInteractive) _cancelSlowLoadTimer();
+
+      final roomMissing = state == 'room-missing';
+      final clearSlow = reachedInteractive && _slowLoadHint;
+      final promoteReady =
+          state == 'online' && _status == SessionStatus.loading;
+      if (nextPhase != _phase ||
+          nextCloseCode != _closeCode ||
+          roomMissing != _roomMissing ||
+          clearSlow ||
+          promoteReady) {
+        setState(() {
+          _phase = nextPhase;
+          _closeCode = nextCloseCode;
+          _roomMissing = roomMissing;
+          if (reachedInteractive) _slowLoadHint = false;
+          if (promoteReady) {
+            _status = SessionStatus.ready;
+            _loadProgress = 100;
+          }
+        });
+      }
+
       final status = switch (state) {
         'online' => SessionStatus.online,
         'offline' || 'room-missing' => SessionStatus.offline,
-        'connecting' => SessionStatus.ready,
+        'connecting' when _status != SessionStatus.loading =>
+          SessionStatus.ready,
         _ => null,
       };
       if (status != null) {
-        final roomMissing = state == 'room-missing';
-        if (roomMissing != _roomMissing) {
-          setState(() => _roomMissing = roomMissing);
-        }
         ref
             .read(sessionStatusProvider.notifier)
             .report(widget.device.id, status);
@@ -287,7 +414,14 @@ class _SessionViewState extends ConsumerState<SessionView> {
     }
     _stopProbe();
     _stopConnectionProbe();
+    _loadProgress = 0;
+    _phase = 'booting';
+    _closeCode = null;
+    _slowLoadHint = false;
+    _assetLoadFailed = false;
+    _loadStoppedAt = null;
     _report(SessionStatus.loading);
+    _armSlowLoadTimer();
     unawaited(_reload(controller));
   }
 
@@ -319,6 +453,18 @@ class _SessionViewState extends ConsumerState<SessionView> {
     }
   }
 
+  Future<void> _openProxySettings({bool enableForDevice = false}) async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => ProxySettingsPage(
+          preselectDeviceId: widget.device.id,
+          enableForPreselected: enableForDevice,
+          popOnSave: true,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openToolbox() async {
     if (_toolboxOpen) return;
     _toolboxOpen = true;
@@ -331,10 +477,12 @@ class _SessionViewState extends ConsumerState<SessionView> {
       if (!mounted) return;
       final selected = await showWorkerToolbox(
         context: context,
-        tools: [...tools, WorkerTool.diagnostics],
+        tools: [...tools, WorkerTool.proxy, WorkerTool.diagnostics],
       );
       if (!mounted || selected == null) return;
-      if (selected == WorkerTool.diagnostics) {
+      if (selected == WorkerTool.proxy) {
+        await _openProxySettings();
+      } else if (selected == WorkerTool.diagnostics) {
         await _showDiagnostics();
       } else if (controller == null ||
           room == null ||
@@ -396,11 +544,84 @@ class _SessionViewState extends ConsumerState<SessionView> {
     }
   }
 
+  String _phaseLabel(
+    String? phase,
+    SessionStatus effectiveStatus,
+    AppLocalizations l10n,
+  ) {
+    switch (phase) {
+      case 'waiting-confirm':
+        return l10n.sessionPhaseWaitingConfirm;
+      case 'bridging':
+        return l10n.sessionPhaseBridging;
+      case 'pairing-connecting':
+        return l10n.sessionPhasePairingConnecting;
+      case 'host-reconnecting':
+        return l10n.sessionPhaseHostReconnecting;
+      case 'room-missing':
+        return l10n.sessionPhaseRoomMissing;
+      case 'pairing-expired':
+        return l10n.sessionPhasePairingExpired;
+      case 'pairing-rejected':
+        return l10n.sessionPhasePairingRejected;
+      case 'revoked':
+        return l10n.sessionPhaseRevoked;
+      case 'room-stopped':
+        return l10n.sessionPhaseRoomStopped;
+      case 'room-busy':
+        return l10n.sessionPhaseRoomBusy;
+      case 'booting':
+        if (_status == SessionStatus.loading) {
+          return _loadProgress > 0 && _loadProgress < 100
+              ? l10n.sessionPhaseLoadingPercent(_loadProgress)
+              : l10n.statusConnecting;
+        }
+        return l10n.sessionPhaseBooting;
+      case 'offline':
+        return l10n.sessionPhaseOffline;
+      case 'online':
+        return l10n.chipOnline;
+    }
+    if (_status == SessionStatus.loading) {
+      return _loadProgress > 0 && _loadProgress < 100
+          ? l10n.sessionPhaseLoadingPercent(_loadProgress)
+          : l10n.statusConnecting;
+    }
+    if (effectiveStatus == SessionStatus.offline) {
+      return _roomMissing
+          ? l10n.sessionPhaseRoomMissing
+          : l10n.sessionPhaseOffline;
+    }
+    return l10n.sessionPhaseBooting;
+  }
+
+  bool get _needsLinkReplacement =>
+      _roomMissing ||
+      _phase == 'room-missing' ||
+      _phase == 'pairing-expired' ||
+      _phase == 'pairing-rejected' ||
+      _phase == 'revoked';
+
+  String _routeDescription(
+    proxy_state.ProxySettings? proxy,
+    AppLocalizations l10n,
+  ) {
+    if (proxy != null && proxy.appliesTo(widget.device.id) && proxy.isValid) {
+      return l10n.diagnosticsRouteProxy(
+        proxyProtocolLabel(proxy.kind),
+        proxy.host,
+        proxy.port,
+      );
+    }
+    return l10n.diagnosticsRouteDirect;
+  }
+
   Future<void> _showDiagnostics() async {
     final l10n = AppLocalizations.of(context)!;
     final supported = ref.read(_documentStartSupported).asData?.value;
     final session =
         ref.read(sessionStatusProvider)[widget.device.id] ?? _status;
+    final proxy = ref.read(proxy_state.proxySettingsProvider).asData?.value;
     final status = switch ((_room, supported, session)) {
       (null, _, _) => l10n.statusError,
       (_, false, _) => l10n.workerWebViewUnsupported,
@@ -412,7 +633,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
     };
     final origin = _room?.url.origin;
     final appVersion = PackageInfo.fromPlatform();
-    final rename = await showDialog<bool>(
+    final action = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.workerToolDiagnostics),
@@ -421,7 +642,20 @@ class _SessionViewState extends ConsumerState<SessionView> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(status),
-            if (session == SessionStatus.offline) ...[
+            if (_phase != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                l10n.diagnosticsPhaseLine(_phaseLabel(_phase, session, l10n)),
+              ),
+            ],
+            if (_closeCode != null) ...[
+              const SizedBox(height: 4),
+              Text(l10n.diagnosticsCloseCodeLine(_closeCode!)),
+            ],
+            if (_errorDetail != null) ...[
+              const SizedBox(height: 6),
+              Text(_errorDetail!),
+            ] else if (session == SessionStatus.offline) ...[
               const SizedBox(height: 8),
               Text(
                 _roomMissing
@@ -429,6 +663,8 @@ class _SessionViewState extends ConsumerState<SessionView> {
                     : l10n.errorBannerDetail,
               ),
             ],
+            const SizedBox(height: 8),
+            Text(_routeDescription(proxy, l10n)),
             const SizedBox(height: 8),
             Text(l10n.roomIdShort(widget.device.roomIdSuffix)),
             if (origin != null) SelectableText(origin),
@@ -449,7 +685,11 @@ class _SessionViewState extends ConsumerState<SessionView> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => Navigator.of(dialogContext).pop('proxy'),
+            child: Text(l10n.proxySettingsTitle),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop('rename'),
             child: Text(l10n.menuRename),
           ),
           TextButton(
@@ -461,9 +701,160 @@ class _SessionViewState extends ConsumerState<SessionView> {
         ],
       ),
     );
-    if (rename == true && mounted) {
+    if (!mounted) return;
+    if (action == 'rename') {
       await ManagePage.showRenameDevice(context, ref, widget.device);
+    } else if (action == 'proxy') {
+      await _openProxySettings();
     }
+  }
+
+  Widget _buildStatusBanner({
+    required BuildContext context,
+    required SessionStatus effectiveStatus,
+    required proxy_state.ProxySettings? proxy,
+    required AppLocalizations l10n,
+  }) {
+    final zt = context.zt;
+    final proxyApplied = proxy?.appliesTo(widget.device.id) ?? false;
+    final hasSavedProxy = proxy?.isValid ?? false;
+    final phaseText = _phaseLabel(_phase, effectiveStatus, l10n);
+    final showSlowAction =
+        _slowLoadHint && !proxyApplied && !_needsLinkReplacement;
+    final showReplaceAction = _needsLinkReplacement;
+
+    return Container(
+      key: const Key('session-status-banner'),
+      padding: const EdgeInsets.fromLTRB(12, 7, 10, 7),
+      decoration: BoxDecoration(
+        color: zt.surface,
+        border: Border(bottom: BorderSide(color: zt.hairline, width: 0.8)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              StatusLed(status: effectiveStatus, size: 8),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  phaseText,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: zt.textHi,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                key: const Key('session-route-chip'),
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => _openProxySettings(enableForDevice: !proxyApplied),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: proxyApplied ? zt.accentSubtle : zt.surfaceHi,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: proxyApplied ? zt.accentBorder : zt.hairline,
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        proxyApplied
+                            ? Icons.alt_route_rounded
+                            : Icons.public_rounded,
+                        size: 12,
+                        color: proxyApplied ? zt.accent : zt.textLo,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        proxyApplied
+                            ? l10n.proxyBadgeLabel
+                            : l10n.directBadgeLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: proxyApplied ? zt.accent : zt.textLo,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (showSlowAction) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(Icons.bolt_rounded, size: 14, color: zt.warn),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    l10n.sessionSlowLoadHint,
+                    style: TextStyle(fontSize: 11.5, color: zt.textLo),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('session-slow-proxy-action'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () async {
+                    if (hasSavedProxy) {
+                      await enableSavedProxyForDevice(
+                        context,
+                        ref,
+                        widget.device,
+                      );
+                    } else {
+                      await _openProxySettings(enableForDevice: true);
+                    }
+                  },
+                  child: Text(
+                    hasSavedProxy
+                        ? l10n.sessionEnableProxyNow
+                        : l10n.sessionConfigureProxy,
+                  ),
+                ),
+              ],
+            ),
+          ] else if (showReplaceAction) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                key: const Key('session-banner-replace-link'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: () => ManagePage.showReplacePairingLink(
+                  context,
+                  ref,
+                  widget.device,
+                ),
+                icon: const Icon(Icons.link_rounded, size: 15),
+                label: Text(l10n.menuReplace),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildWebView(WorkerWebView room) {
@@ -487,6 +878,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
       ]),
       initialSettings: InAppWebViewSettings(
         useShouldOverrideUrlLoading: true,
+        useOnRenderProcessGone: true,
         supportMultipleWindows: false,
         javaScriptCanOpenWindowsAutomatically: false,
         allowFileAccess: false,
@@ -497,6 +889,8 @@ class _SessionViewState extends ConsumerState<SessionView> {
       onWebViewCreated: (controller) {
         if (!mounted || viewKey != _webViewKey) return;
         _controller = controller;
+        _report(SessionStatus.loading);
+        _armSlowLoadTimer();
         _startConnectionProbe(controller);
       },
       shouldOverrideUrlLoading: (_, action) async =>
@@ -504,20 +898,57 @@ class _SessionViewState extends ConsumerState<SessionView> {
           ? NavigationActionPolicy.ALLOW
           : NavigationActionPolicy.CANCEL,
       onLoadStart: _loadStarted,
+      onProgressChanged: (controller, progress) {
+        if (!_isCurrent(controller)) return;
+        final clamped = progress.clamp(0, 100);
+        if (clamped != _loadProgress) {
+          setState(() => _loadProgress = clamped);
+        }
+      },
       onLoadStop: _loadStopped,
       onUpdateVisitedHistory: (controller, url, _) {
         if (_room?.matchesRoom(url) == true && url?.hasFragment == false) {
           unawaited(_checkPairing(controller));
         }
       },
-      onReceivedError: (controller, request, _) {
-        if (request.isForMainFrame == true) _loadFailed(controller);
+      onReceivedError: (controller, request, error) {
+        if (request.isForMainFrame == true) {
+          _loadFailed(controller, detail: _safeErrorDetail(error.description));
+        } else if (_isCriticalAsset(request.url)) {
+          _assetLoadFailed = true;
+          final live = ref.read(sessionStatusProvider)[widget.device.id];
+          if (_status != SessionStatus.error &&
+              live != SessionStatus.online &&
+              (_phase == null || _phase == 'booting')) {
+            final l10n = AppLocalizations.of(context);
+            _loadFailed(controller, detail: l10n?.sessionAssetLoadFailed);
+          }
+        }
       },
       onReceivedHttpError: (controller, request, response) {
-        if (request.isForMainFrame == true &&
-            (response.statusCode ?? 0) >= 400) {
-          _loadFailed(controller);
+        final code = response.statusCode ?? 0;
+        if (code < 400) return;
+        if (request.isForMainFrame == true) {
+          _loadFailed(controller, detail: 'HTTP $code');
+        } else if (_isCriticalAsset(request.url)) {
+          _assetLoadFailed = true;
+          final live = ref.read(sessionStatusProvider)[widget.device.id];
+          if (_status != SessionStatus.error &&
+              live != SessionStatus.online &&
+              (_phase == null || _phase == 'booting')) {
+            final l10n = AppLocalizations.of(context);
+            final prefix = l10n?.sessionAssetLoadFailed ?? '';
+            _loadFailed(
+              controller,
+              detail: prefix.isEmpty ? 'HTTP $code' : '$prefix (HTTP $code)',
+            );
+          }
         }
+      },
+      onRenderProcessGone: (controller, detail) {
+        if (!_isCurrent(controller)) return;
+        final l10n = AppLocalizations.of(context);
+        _loadFailed(controller, detail: l10n?.sessionRendererGone);
       },
     );
   }
@@ -526,6 +957,8 @@ class _SessionViewState extends ConsumerState<SessionView> {
   Widget build(BuildContext context) {
     final devices = ref.watch(deviceListProvider);
     final activeIndex = ref.watch(activeTabProvider);
+    final liveStatus = ref.watch(sessionStatusProvider)[widget.device.id];
+    final proxy = ref.watch(proxy_state.proxySettingsProvider).asData?.value;
     final isActive =
         activeIndex >= 0 &&
         activeIndex < devices.length &&
@@ -538,6 +971,12 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final unsupported = supported?.asData?.value == false;
     final hasError =
         room == null || unsupported || _status == SessionStatus.error;
+    final effectiveStatus = liveStatus ?? _status;
+    final showStatusBanner =
+        canOpen &&
+        room != null &&
+        !hasError &&
+        liveStatus != SessionStatus.online;
 
     return PopScope(
       canPop: !isActive,
@@ -582,40 +1021,112 @@ class _SessionViewState extends ConsumerState<SessionView> {
                     !hasError &&
                     !_roomMissing &&
                     _status == SessionStatus.loading
-                ? const LinearProgressIndicator(minHeight: 2)
+                ? LinearProgressIndicator(
+                    minHeight: 2,
+                    value: _loadProgress > 5 && _loadProgress < 100
+                        ? _loadProgress / 100
+                        : null,
+                  )
                 : const SizedBox(height: 2),
           ),
         ),
-        body: Stack(
-          fit: StackFit.expand,
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (canOpen && room != null) _buildWebView(room),
-            if (hasError)
-              ColoredBox(
-                color: Theme.of(context).scaffoldBackgroundColor,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          unsupported
-                              ? l10n.workerWebViewUnsupported
-                              : l10n.statusError,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 12),
-                        TextButton(
-                          key: const Key('session-retry'),
-                          onPressed: _refresh,
-                          child: Text(l10n.retry),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+            if (showStatusBanner)
+              _buildStatusBanner(
+                context: context,
+                effectiveStatus: effectiveStatus,
+                proxy: proxy,
+                l10n: l10n,
               ),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (canOpen && room != null) _buildWebView(room),
+                  if (hasError)
+                    ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                unsupported
+                                    ? l10n.workerWebViewUnsupported
+                                    : l10n.statusError,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (!unsupported) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  _errorDetail ?? l10n.errorBannerDetail,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: context.zt.textLo,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _routeDescription(proxy, l10n),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: context.zt.textTertiary,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 14),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  TextButton(
+                                    key: const Key('session-retry'),
+                                    onPressed: _refresh,
+                                    child: Text(l10n.retry),
+                                  ),
+                                  if (!unsupported && room != null) ...[
+                                    TextButton(
+                                      key: const Key('session-error-proxy'),
+                                      onPressed: () => _openProxySettings(
+                                        enableForDevice:
+                                            !(proxy?.appliesTo(
+                                                  widget.device.id,
+                                                ) ??
+                                                false),
+                                      ),
+                                      child: Text(l10n.proxySettingsTitle),
+                                    ),
+                                    TextButton(
+                                      onPressed: () =>
+                                          ManagePage.showReplacePairingLink(
+                                            context,
+                                            ref,
+                                            widget.device,
+                                          ),
+                                      child: Text(l10n.menuReplace),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ],
         ),
       ),

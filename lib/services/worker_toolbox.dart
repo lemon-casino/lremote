@@ -9,6 +9,7 @@ enum WorkerTool {
   settings,
   git,
   resources,
+  proxy,
   diagnostics,
 }
 
@@ -31,7 +32,10 @@ abstract final class WorkerToolbox {
     if (decoded is! List) return const [];
     return [
       for (final tool in WorkerTool.values)
-        if (tool != WorkerTool.diagnostics && decoded.contains(tool.name)) tool,
+        if (tool != WorkerTool.diagnostics &&
+            tool != WorkerTool.proxy &&
+            decoded.contains(tool.name))
+          tool,
     ];
   }
 

@@ -9,7 +9,7 @@ import '../state/proxy_settings.dart';
 final class DeviceProxyRelay {
   DeviceProxyRelay._(this._server, this._proxy, this._target);
 
-  static const _maxConnections = 32;
+  static const _maxConnections = 64;
 
   final ServerSocket _server;
   final ProxySettings _proxy;
@@ -19,6 +19,7 @@ final class DeviceProxyRelay {
   Future<void>? _closed;
 
   int get port => _server.port;
+  bool get isClosed => _closing;
 
   static Future<DeviceProxyRelay> start(
     ProxySettings settings,
