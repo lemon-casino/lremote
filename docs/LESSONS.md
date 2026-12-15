@@ -125,6 +125,7 @@
 ## 2026-12-15 LLink 配对首屏与代理优化
 
 - **内嵌 WebView 不可仅凭主帧 `onLoadStop` 判定就绪，必须监测核心 `/assets/` 子资源失败与启动页卡死。** 证据：主 HTML 加载成功但大体积 `/assets/*.js` 在慢网或 Cloudflare 节点断流时，`onLoadStop` 仍会触发且 `UserScript` 状态已为 `ready`，旧逻辑直接隐藏进度条并死卡狐狸启动图直至二维码过期；`4039eee` 补充子资源失败检测、`.lcode-boot-loading` 驻留超时与实时阶段条（Node 32/32 + Flutter 191/191 + analyze 0 问题）。正例是结合阶段探针与脚本失败判定，反例是只监听 `isForMainFrame == true` 的错误。**Seen 1× (12-15)**
+- **GitHub US runner 上 Gradle 与 Flutter-OH 引擎下载禁单点直连限流/跨境源：Gradle 插件与内置 `:gradle` 子构建前置 Google Maven Central 镜像，Flutter-OH stock 引擎改走 `storage.googleapis.com` 并带重试。** 证据：v3.0.5 run #49509151070 `apk` 命中 `repo.maven.apache.org` HTTP 429、`hap` 连续两轮命中 `storage.flutter-io.cn` Cloudflare 522；加 `~/.gradle/init.d/maven-central-mirror.gradle`（仅对非空 `dependencyResolutionManagement` 前置，兼容 `flutter_tools/gradle` 的 `FAIL_ON_PROJECT_REPOS`）与 `storage.googleapis.com` + 3 次重试兜底后消除单点失败。**Seen 1× (12-15)**
 
 ## 升级区（Seen ≥ 3 → 编码与验收标准 的指针）
 

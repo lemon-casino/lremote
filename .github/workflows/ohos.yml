@@ -22,9 +22,10 @@ permissions:
   contents: read
 
 env:
-  # stock 引擎 stamp/产物走中国镜像（2026-11-16 实测：若设为 OH 镜像会导致
-  # engine_stamp.json 404）；OH 引擎产物走分叉默认的 FLUTTER_OHOS_STORAGE_BASE_URL。
-  FLUTTER_STORAGE_BASE_URL: https://storage.flutter-io.cn
+  # stock 引擎 stamp/产物在 GitHub US runner 上优先走官方 storage.googleapis.com
+  # （避免跨海走 storage.flutter-io.cn 触发 Cloudflare 522，且不要设成 OH 镜像以免 404）；
+  # OH 引擎产物走分叉默认的 FLUTTER_OHOS_STORAGE_BASE_URL。
+  FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
   # 锁到具体 tag，分叉升级期不随默认分支漂移
   FLUTTER_OH_VERSION: 3.41.10-ohos-1.0.1
 
@@ -95,9 +96,18 @@ jobs:
           done
           [ "$ok" = 1 ]
           echo "$HOME/flutter_oh/bin" >> "$GITHUB_PATH"
-          # GITHUB_PATH 对本 step 不生效——用绝对路径完成首轮初始化
-          # FLUTTER_STORAGE_BASE_URL 由 workflow 级 env 提供（stock 引擎 stamp 走中国镜像）
-          "$HOME/flutter_oh/bin/flutter" --version
+          # GITHUB_PATH 对本 step 不生效——用绝对路径完成首轮初始化（含重试与镜像兜底）
+          ok=0
+          for i in 1 2 3; do
+            if [ "$i" = 3 ]; then
+              if FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn "$HOME/flutter_oh/bin/flutter" --version; then ok=1; break; fi
+            else
+              if "$HOME/flutter_oh/bin/flutter" --version; then ok=1; break; fi
+            fi
+            echo "::warning::Flutter-OH 初始化第 ${i} 次失败，10s 后重试"
+            sleep 10
+          done
+          [ "$ok" = 1 ]
           "$HOME/flutter_oh/bin/flutter" config --ohos-sdk "$HOS_SDK_HOME"
           "$HOME/flutter_oh/bin/flutter" doctor | grep -i -A4 "HarmonyOS" || true
 

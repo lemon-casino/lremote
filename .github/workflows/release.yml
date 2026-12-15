@@ -105,7 +105,62 @@ jobs:
               "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
           fi
 
-      - run: flutter build apk --release
+      # 为主工程与 Flutter 内置 :gradle 子构建注入 Google Maven Central 镜像，
+      # 避开 GitHub Actions 共享出口 IP 触发 repo.maven.apache.org HTTP 429。
+      - name: 配置 Gradle Maven Central 镜像
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-central-mirror.gradle"
+          import java.net.URI
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+          def prependMirror = { repos ->
+              def already = repos.find {
+                  it instanceof MavenArtifactRepository && it.url?.toString()?.startsWith(mirrorUrl)
+              }
+              if (already != null) {
+                  repos.remove(already)
+                  repos.addFirst(already)
+                  return
+              }
+              def mirror = repos.maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = URI.create(mirrorUrl)
+              }
+              repos.remove(mirror)
+              repos.addFirst(mirror)
+          }
+
+          settingsEvaluated { settings ->
+              def pmRepos = settings.pluginManagement.repositories
+              if (pmRepos.isEmpty()) {
+                  pmRepos.maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = URI.create(mirrorUrl)
+                  }
+                  pmRepos.google()
+                  pmRepos.gradlePluginPortal()
+                  pmRepos.mavenCentral()
+              } else {
+                  prependMirror(pmRepos)
+              }
+              def drmRepos = settings.dependencyResolutionManagement.repositories
+              if (!drmRepos.isEmpty()) {
+                  prependMirror(drmRepos)
+              }
+          }
+          EOF
+
+      - name: flutter build apk --release（含重试）
+        run: |
+          ok=0
+          for i in 1 2 3; do
+            if flutter build apk --release; then ok=1; break; fi
+            echo "::warning::flutter build apk 第 ${i} 次失败，20s 后重试"
+            sleep 20
+          done
+          [ "$ok" = 1 ]
 
       - uses: actions/upload-artifact@v4
         with:
@@ -166,12 +221,11 @@ jobs:
   hap:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # 与 ohos.yml 同口径：stock 引擎 stamp/产物走中国镜像（OH 镜像会让
-    # engine_stamp.json 404）；FLUTTER_OH_VERSION 锁 tag 防分叉升级漂移。
-    # 必须放 job 级：pub get / 首轮 build / 二次 build 都要用；旧版只写在
-    # 「准备 Flutter-OH SDK」step 级 env，后续步骤拿不到 → 首轮 build 404。
+    # stock 引擎 stamp/产物在 GitHub US runner 上优先走官方 storage.googleapis.com，
+    # 避免跨太平洋访问 storage.flutter-io.cn 触发 Cloudflare 522；FLUTTER_OH_VERSION 锁 tag 防漂移。
+    # 必须放 job 级：pub get / 首轮 build / 二次 build 都要用。
     env:
-      FLUTTER_STORAGE_BASE_URL: https://storage.flutter-io.cn
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
       FLUTTER_OH_VERSION: 3.41.10-ohos-1.0.1
     steps:
       - uses: actions/checkout@v4
@@ -226,8 +280,18 @@ jobs:
           done
           [ "$ok" = 1 ]
           echo "$HOME/flutter_oh/bin" >> "$GITHUB_PATH"
-          # GITHUB_PATH 对本 step 不生效——用绝对路径完成首轮初始化
-          "$HOME/flutter_oh/bin/flutter" --version
+          # GITHUB_PATH 对本 step 不生效——用绝对路径完成首轮初始化（含重试与镜像兜底）
+          ok=0
+          for i in 1 2 3; do
+            if [ "$i" = 3 ]; then
+              if FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn "$HOME/flutter_oh/bin/flutter" --version; then ok=1; break; fi
+            else
+              if "$HOME/flutter_oh/bin/flutter" --version; then ok=1; break; fi
+            fi
+            echo "::warning::Flutter-OH 初始化第 ${i} 次失败，10s 后重试"
+            sleep 10
+          done
+          [ "$ok" = 1 ]
           "$HOME/flutter_oh/bin/flutter" config --ohos-sdk "$HOS_SDK_HOME"
           "$HOME/flutter_oh/bin/flutter" doctor | grep -i -A4 "HarmonyOS" || true
 

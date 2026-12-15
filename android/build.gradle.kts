@@ -1,9 +1,10 @@
 allprojects {
     repositories {
+        google()
+        maven("https://maven-central.storage-download.googleapis.com/maven2")
+        mavenCentral()
         maven("https://maven.aliyun.com/repository/google")
         maven("https://maven.aliyun.com/repository/central")
-        google()
-        mavenCentral()
     }
 }
 
