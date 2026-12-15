@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zremote/l10n/app_localizations.dart';
 import 'package:zremote/models/device.dart';
 import 'package:zremote/services/webview_proxy.dart';
+import 'package:zremote/state/app_lifecycle.dart';
 import 'package:zremote/state/keepalive.dart';
 import 'package:zremote/state/proxy_settings.dart' as settings;
 import 'package:zremote/state/session_pool.dart';
@@ -61,12 +64,17 @@ class _ControlledProxy extends WebViewProxy {
   final List<Completer<void>> completions;
   final routes = <WebViewProxyRoute?>[];
   final sessionCountsWhenApplied = <int>[];
+  bool simulatedRelayClosed = false;
+
+  @override
+  bool get isRelayClosed => simulatedRelayClosed;
 
   @override
   Future<void> apply(WebViewProxyRoute? route) async {
     final position = routes.length;
     routes.add(route);
     sessionCountsWhenApplied.add(_sessions.evaluate().length);
+    simulatedRelayClosed = false;
     if (position < completions.length) {
       await completions[position].future;
     }
@@ -202,4 +210,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<SessionView>(_sessions).device.id, _direct.id);
   }, variant: _withoutNativeWebView);
+
+  testWidgets('应用从后台恢复前台时，若代理中转已关闭则自动重建路由', (tester) async {
+    final install = Completer<void>();
+    final recover = Completer<void>();
+    final control = _ControlledProxy([install, recover]);
+    await _pumpShell(tester, control);
+
+    install.complete();
+    await tester.pumpAndSettle();
+    expect(control.routes, hasLength(1));
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AppShell)),
+    );
+    container.read(appLifecycleProvider.notifier).set(AppLifecycleState.paused);
+    await tester.pump();
+    control.simulatedRelayClosed = true;
+    container
+        .read(appLifecycleProvider.notifier)
+        .set(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+
+    expect(control.routes, hasLength(2));
+    expect(control.routes.last, control.routes.first);
+    recover.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<SessionView>(_sessions).device.id, _selected.id);
+  }, variant: _withoutNativeWebView);
+
+  test('Android ProxyController 返回 false 时 fail-closed 抛出异常而非静默直连', () async {
+    const channel = MethodChannel('test/android_proxy_controller');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setProxyOverride') return false;
+      return true;
+    });
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final proxy = WebViewProxy(
+      androidProxyChannel: channel,
+      androidProxySupported: () async => true,
+    );
+    await expectLater(
+      proxy.apply((
+        worker: Uri.parse('https://relay.example/p/room-1'),
+        kind: settings.ProxyKind.http,
+        host: '127.0.0.1',
+        port: 7890,
+        username: '',
+        password: '',
+      )),
+      throwsA(isA<UnsupportedError>()),
+    );
+    expect(proxy.relayStats, isNull);
+  });
 }

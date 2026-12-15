@@ -582,6 +582,8 @@
   "sessionPhaseRevoked": "Device access was revoked. Please pair again.",
   "sessionPhaseRoomStopped": "Remote Control was stopped on desktop.",
   "sessionPhaseRoomBusy": "Desktop is busy with another connection. Retry later.",
+  "sessionPhaseDisconnectedByDesktop": "Disconnected by desktop (authorization kept; reload to reconnect).",
+  "sessionPhaseReplaced": "Replaced by a newer connection from this device.",
   "sessionPhaseOffline": "Remote connection disconnected.",
   "sessionSlowLoadHint": "Loading slowly? Enable a proxy to accelerate relay access",
   "sessionEnableProxyNow": "Enable proxy",
@@ -600,6 +602,36 @@
         "type": "String"
       },
       "port": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsRelayStatsLine": "Proxy relay ({mode}): {active} active / {total} total / {failed} failed{handshake}",
+  "@diagnosticsRelayStatsLine": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      },
+      "active": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "handshake": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticsRelayIsolateMode": "background isolate",
+  "diagnosticsRelayMainMode": "main TLS",
+  "diagnosticsRelayHandshakeSuffix": " · last handshake {ms}ms",
+  "@diagnosticsRelayHandshakeSuffix": {
+    "placeholders": {
+      "ms": {
         "type": "int"
       }
     }

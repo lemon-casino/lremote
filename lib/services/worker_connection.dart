@@ -237,7 +237,9 @@ const _connectionScript = r'''
             } else if (event.code === 4007) {
               wsPhase = event.reason === 'device revoked' ? 'revoked' : 'room-stopped';
             } else if (event.code === 4008) {
-              wsPhase = 'room-busy';
+              wsPhase = event.reason === 'replaced by newer connection' ? 'replaced' : 'room-busy';
+            } else if (event.code === 4009) {
+              wsPhase = 'disconnected-by-desktop';
             } else if (event.code === 1013) {
               wsPhase = 'host-reconnecting';
             } else if (wsPhase !== 'pairing-rejected' && wsPhase !== 'pairing-expired') {

@@ -10,6 +10,7 @@ import '../services/deep_link.dart';
 import '../services/device_import.dart';
 import '../services/link_builder.dart';
 import '../services/webview_proxy.dart';
+import '../state/app_lifecycle.dart';
 import '../state/keepalive.dart';
 import '../state/proxy_settings.dart';
 import '../state/session_pool.dart';
@@ -37,6 +38,7 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
+  final _managePageKey = GlobalKey();
   bool _handlingDeepLink = false;
   late final _webViewProxy = ref.read(webViewProxyProvider);
   WebViewProxyRoute? _requestedProxy;
@@ -106,19 +108,26 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
       );
       if (confirmed != true || !mounted) return;
-      await ref.read(deviceListProvider.notifier).add(device);
-      if (!mounted) return;
-      final saved = findDuplicateRoom(ref.read(deviceListProvider), device);
-      if (saved != null) {
-        if (duplicate == null) {
-          ZrHaptics.success();
-          await showPostAddProxyPrompt(context, ref, saved);
-          if (!mounted) return;
+      final pendingImports = ref.read(pendingImportDevicesProvider.notifier);
+      if (duplicate == null) pendingImports.hold(device.id);
+      try {
+        await ref.read(deviceListProvider.notifier).add(device);
+        if (!mounted) return;
+        final saved = findDuplicateRoom(ref.read(deviceListProvider), device);
+        if (saved != null) {
+          if (duplicate == null) {
+            ZrHaptics.success();
+            await showPostAddProxyPrompt(context, ref, saved);
+            if (!mounted) return;
+          }
+          if (duplicate == null) pendingImports.release(device.id);
+          _jumpTo(saved.id);
         }
-        _jumpTo(saved.id);
-      }
-      if (duplicate != null && saved != null) {
-        _shellSnack((l10n) => l10n.importDuplicate(saved.displayName(l10n)));
+        if (duplicate != null && saved != null) {
+          _shellSnack((l10n) => l10n.importDuplicate(saved.displayName(l10n)));
+        }
+      } finally {
+        if (duplicate == null) pendingImports.release(device.id);
       }
     } catch (_) {
       _shellSnack((l10n) => l10n.importFailed);
@@ -184,18 +193,48 @@ class _AppShellState extends ConsumerState<AppShell> {
     final devices = ref.watch(deviceListProvider);
     final active = ref.watch(activeTabProvider);
     final proxyState = ref.watch(proxySettingsProvider);
+    final pendingImports = ref.watch(pendingImportDevicesProvider);
 
     ref.watch(keepAliveControllerProvider);
 
+    // 应用从后台恢复前台时检查代理中转是否被系统回收；若已关闭则自动重建路由。
+    ref.listen(appLifecycleProvider, (prev, next) {
+      if (next == AppLifecycleState.resumed &&
+          prev != AppLifecycleState.resumed &&
+          _requestedProxy != null &&
+          _webViewProxy.isRelayClosed) {
+        setState(() => _requestProxy(_requestedProxy));
+      }
+    });
+
     ref.listen(deviceListProvider, (prev, next) {
       final count = next.length + 1;
-      ref.read(activeTabProvider.notifier).clampTo(count);
-      if (prev != null && prev.isEmpty && next.isNotEmpty) {
+      final hasPendingImport = ref
+          .read(pendingImportDevicesProvider)
+          .isNotEmpty;
+      // 在设备库添加新设备且正在展示代理选择抽屉时，保持停留在 ManagePage 槽位，
+      // 防止新设备插入导致原 ManagePage 下标滑落到新设备并提前触发连接。
+      if (hasPendingImport &&
+          prev != null &&
+          next.length > prev.length &&
+          ref.read(activeTabProvider) == prev.length) {
+        ref.read(activeTabProvider.notifier).set(next.length);
+      } else {
+        ref.read(activeTabProvider.notifier).clampTo(count);
+      }
+      if (!hasPendingImport &&
+          prev != null &&
+          prev.isEmpty &&
+          next.isNotEmpty) {
         ref.read(activeTabProvider.notifier).restoreLast();
       }
     });
 
-    final activeDevice = active < devices.length ? devices[active] : null;
+    final rawActiveDevice = active < devices.length ? devices[active] : null;
+    final activeDevice =
+        rawActiveDevice != null && !pendingImports.contains(rawActiveDevice.id)
+        ? rawActiveDevice
+        : null;
     final proxy = proxyState.asData?.value;
     final isolated = proxy != null && devices.any((d) => proxy.appliesTo(d.id));
     if (!isolated) {
@@ -255,10 +294,13 @@ class _AppShellState extends ConsumerState<AppShell> {
             _forgetSuspendedSessions(isolated, retainedDevice?.id, ready);
             final sessionPanes = <Widget>[
               for (final d in devices)
-                if (ready && (!isolated || d.id == retainedDevice?.id))
+                if (pendingImports.contains(d.id))
+                  SizedBox.shrink(key: ValueKey('pending-${d.id}'))
+                else if (ready && (!isolated || d.id == retainedDevice?.id))
                   SessionView(key: ValueKey(d.id), device: d)
                 else if (d.id == activeDevice?.id)
                   _ProxySessionPlaceholder(
+                    key: ValueKey('proxy-placeholder-${d.id}'),
                     error: failed,
                     onRetry: () {
                       if (proxyState.hasError) {
@@ -280,8 +322,12 @@ class _AppShellState extends ConsumerState<AppShell> {
                         .set(devices.length),
                   )
                 else
-                  const SizedBox.shrink(),
-              const ManagePage(),
+                  SizedBox.shrink(key: ValueKey('inactive-${d.id}')),
+              // 必须带 GlobalKey：IndexedStack 内部用无 Key 的 Offstage 包裹每个子项，
+              // 普通 ValueKey 无法跨下标复用 Element；新增/删除设备导致 ManagePage 下标移动时，
+              // 若无 GlobalKey 会销毁旧 Element 令代理选择抽屉的 context.mounted 变 false，
+              // 导致用户点击「使用代理/添加代理」被静默吞掉。
+              ManagePage(key: _managePageKey),
             ];
             return LayoutBuilder(
               builder: (context, constraints) {
@@ -332,6 +378,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
 class _ProxySessionPlaceholder extends StatelessWidget {
   const _ProxySessionPlaceholder({
+    super.key,
     required this.error,
     required this.onRetry,
     required this.onOpenProxy,

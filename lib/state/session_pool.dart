@@ -264,6 +264,29 @@ final activeTabProvider = NotifierProvider<ActiveTabNotifier, int>(
   ActiveTabNotifier.new,
 );
 
+/// 新设备导入后正在弹出「连接方式（代理/直连）」抽屉的设备 ID 集合。
+/// 挂起期间 AppShell 禁止提前挂载其 SessionView，避免尚未选择代理时就直连消耗配对凭据。
+class PendingImportDevicesNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const <String>{};
+
+  void hold(String deviceId) {
+    if (state.contains(deviceId)) return;
+    state = {...state, deviceId};
+  }
+
+  void release(String deviceId) {
+    if (!state.contains(deviceId)) return;
+    final next = {...state}..remove(deviceId);
+    state = next;
+  }
+}
+
+final pendingImportDevicesProvider =
+    NotifierProvider<PendingImportDevicesNotifier, Set<String>>(
+      PendingImportDevicesNotifier.new,
+    );
+
 class BiometricNotifier extends Notifier<bool> {
   BiometricNotifier({this.initial = false});
 

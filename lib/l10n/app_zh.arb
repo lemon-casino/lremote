@@ -869,6 +869,8 @@
   "sessionPhaseRevoked": "此设备授权已被撤销，请重新配对",
   "sessionPhaseRoomStopped": "电脑端已停止远程控制",
   "sessionPhaseRoomBusy": "电脑端连接数已满，请稍后重试",
+  "sessionPhaseDisconnectedByDesktop": "电脑端已主动断开此次连接（保留授权，刷新即可重连）",
+  "sessionPhaseReplaced": "此设备已在其他连接中接管",
   "sessionPhaseOffline": "远程连接已断开",
   "sessionSlowLoadHint": "加载较慢？开启代理可加速中转访问",
   "sessionEnableProxyNow": "开启代理",
@@ -887,6 +889,36 @@
         "type": "String"
       },
       "port": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsRelayStatsLine": "代理中转（{mode}）：活跃 {active} / 总计 {total} / 失败 {failed}{handshake}",
+  "@diagnosticsRelayStatsLine": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      },
+      "active": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "handshake": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnosticsRelayIsolateMode": "后台线程",
+  "diagnosticsRelayMainMode": "主线程 TLS",
+  "diagnosticsRelayHandshakeSuffix": " · 最近握手 {ms}ms",
+  "@diagnosticsRelayHandshakeSuffix": {
+    "placeholders": {
+      "ms": {
         "type": "int"
       }
     }

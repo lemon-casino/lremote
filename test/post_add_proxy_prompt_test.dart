@@ -5,11 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zremote/l10n/app_localizations.dart';
 import 'package:zremote/models/device.dart';
+import 'package:zremote/services/webview_proxy.dart';
 import 'package:zremote/state/keepalive.dart';
 import 'package:zremote/state/proxy_settings.dart';
 import 'package:zremote/state/session_pool.dart';
+import 'package:zremote/ui/app_shell.dart';
 import 'package:zremote/ui/manage_page.dart';
 import 'package:zremote/ui/proxy_settings_page.dart';
+import 'package:zremote/ui/session_view.dart';
 
 class _FakeDeviceList extends DeviceListNotifier {
   _FakeDeviceList(this.initial);
@@ -23,6 +26,15 @@ class _FakeDeviceList extends DeviceListNotifier {
 class _FakeKeepAlive extends KeepAliveEnabledNotifier {
   @override
   bool build() => false;
+}
+
+class _RecordingWebViewProxy extends WebViewProxy {
+  final routes = <WebViewProxyRoute?>[];
+
+  @override
+  Future<void> apply(WebViewProxyRoute? route) async {
+    routes.add(route);
+  }
 }
 
 class _ProxyRecorder extends ProxySettingsNotifier {
@@ -175,4 +187,51 @@ void main() {
     expect(proxy.saved.single.deviceIds, {addedId});
     expect(find.byKey(ValueKey('device-proxy-badge-$addedId')), findsOneWidget);
   });
+
+  testWidgets(
+    'AppShell：新设备弹出代理抽屉期间不提前挂载 SessionView，选定代理后先切路由再挂载',
+    (tester) async {
+      final proxy = _ProxyRecorder(
+        const ProxySettings(
+          enabled: false,
+          kind: ProxyKind.socks5,
+          host: '127.0.0.1',
+          port: 7890,
+        ),
+      );
+      final webViewProxy = _RecordingWebViewProxy();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            deviceListProvider.overrideWith(() => _FakeDeviceList(const [])),
+            keepAliveEnabledProvider.overrideWith(_FakeKeepAlive.new),
+            proxySettingsProvider.overrideWith(() => proxy),
+            webViewProxyProvider.overrideWithValue(webViewProxy),
+          ],
+          child: MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const AppShell(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _pasteNewRoom(tester, 'new-room-shell-01');
+      // 抽屉打开期间 ManagePage 仍保持可见，SessionView 绝对不能提前挂载发起直连！
+      expect(find.text(_l10n.postAddProxyTitle), findsOneWidget);
+      expect(find.byType(SessionView, skipOffstage: false), findsNothing);
+      expect(webViewProxy.routes.where((r) => r != null), isEmpty);
+
+      // 选择使用代理后，先应用代理路由再进入会话。
+      await tester.tap(find.byKey(const Key('post-add-use-proxy')));
+      await tester.pumpAndSettle();
+
+      expect(proxy.saved.single.enabled, isTrue);
+      expect(webViewProxy.routes.where((r) => r != null), hasLength(1));
+      expect(find.byType(SessionView, skipOffstage: false), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
 }

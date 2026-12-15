@@ -10,6 +10,7 @@ import '../l10n/app_localizations.dart';
 import '../models/device.dart';
 import '../models/device_label.dart';
 import '../services/platform_caps.dart';
+import '../services/webview_proxy.dart';
 import '../services/worker_connection.dart';
 import '../services/worker_toolbox.dart';
 import '../services/worker_webview.dart';
@@ -34,6 +35,18 @@ final _documentStartSupported = FutureProvider<bool>((ref) async {
   } catch (_) {
     return false;
   }
+});
+
+/// 缓存 `LLink/<version>` UA 后缀，供 Worker 与桌面端准确识别 LLink 客户端身份。
+final _appUserAgentSuffix = FutureProvider<String>((ref) async {
+  try {
+    final info = await PackageInfo.fromPlatform();
+    final version = info.version.trim();
+    if (version.isNotEmpty) return 'LLink/$version';
+  } catch (_) {
+    // 平台通道不可用时仍保留 LLink 标识。
+  }
+  return 'LLink';
 });
 
 class SessionView extends ConsumerStatefulWidget {
@@ -570,6 +583,10 @@ class _SessionViewState extends ConsumerState<SessionView> {
         return l10n.sessionPhaseRoomStopped;
       case 'room-busy':
         return l10n.sessionPhaseRoomBusy;
+      case 'disconnected-by-desktop':
+        return l10n.sessionPhaseDisconnectedByDesktop;
+      case 'replaced':
+        return l10n.sessionPhaseReplaced;
       case 'booting':
         if (_status == SessionStatus.loading) {
           return _loadProgress > 0 && _loadProgress < 100
@@ -622,6 +639,10 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final session =
         ref.read(sessionStatusProvider)[widget.device.id] ?? _status;
     final proxy = ref.read(proxy_state.proxySettingsProvider).asData?.value;
+    final relayStats =
+        (proxy != null && proxy.appliesTo(widget.device.id) && proxy.isValid)
+        ? ref.read(webViewProxyProvider).relayStats
+        : null;
     final status = switch ((_room, supported, session)) {
       (null, _, _) => l10n.statusError,
       (_, false, _) => l10n.workerWebViewUnsupported,
@@ -665,6 +686,24 @@ class _SessionViewState extends ConsumerState<SessionView> {
             ],
             const SizedBox(height: 8),
             Text(_routeDescription(proxy, l10n)),
+            if (relayStats != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                l10n.diagnosticsRelayStatsLine(
+                  relayStats.isolated
+                      ? l10n.diagnosticsRelayIsolateMode
+                      : l10n.diagnosticsRelayMainMode,
+                  relayStats.activeConnections,
+                  relayStats.totalConnections,
+                  relayStats.failedConnections,
+                  relayStats.lastHandshakeMs != null
+                      ? l10n.diagnosticsRelayHandshakeSuffix(
+                          relayStats.lastHandshakeMs!,
+                        )
+                      : '',
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Text(l10n.roomIdShort(widget.device.roomIdSuffix)),
             if (origin != null) SelectableText(origin),
@@ -859,6 +898,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
   Widget _buildWebView(WorkerWebView room) {
     final viewKey = _webViewKey;
+    final uaSuffix = ref.watch(_appUserAgentSuffix).asData?.value ?? 'LLink';
     return InAppWebView(
       key: ValueKey(viewKey),
       initialUrlRequest: URLRequest(url: WebUri.uri(room.url)),
@@ -877,6 +917,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
         ),
       ]),
       initialSettings: InAppWebViewSettings(
+        applicationNameForUserAgent: uaSuffix,
         useShouldOverrideUrlLoading: true,
         useOnRenderProcessGone: true,
         supportMultipleWindows: false,

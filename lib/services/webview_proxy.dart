@@ -19,11 +19,29 @@ final webViewProxyProvider = Provider<WebViewProxy>((ref) => WebViewProxy());
 
 /// Changes the shared native WebView route after the previous view is removed.
 class WebViewProxy {
-  static const _channel = MethodChannel('llink/webview-proxy');
+  WebViewProxy({
+    MethodChannel? iosOrOhosChannel,
+    MethodChannel? androidProxyChannel,
+    Future<bool> Function()? androidProxySupported,
+  }) : _channel = iosOrOhosChannel ?? _defaultChannel,
+       _androidProxyChannel =
+           androidProxyChannel ?? _defaultAndroidProxyChannel,
+       _androidProxySupported = androidProxySupported;
+
+  static const _defaultChannel = MethodChannel('llink/webview-proxy');
+  static const _defaultAndroidProxyChannel = MethodChannel(
+    'com.pichillilorenzo/flutter_inappwebview_proxycontroller',
+  );
+
+  final MethodChannel _channel;
+  final MethodChannel _androidProxyChannel;
+  final Future<bool> Function()? _androidProxySupported;
+
   DeviceProxyRelay? _relay;
   bool _overrideNeedsClear = false;
 
   bool get isRelayClosed => _relay?.isClosed ?? false;
+  ProxyRelayStats? get relayStats => _relay?.stats;
 
   Future<void> apply(WebViewProxyRoute? route) async {
     final previous = _relay;
@@ -61,20 +79,36 @@ class WebViewProxy {
 
   Future<void> _setNative(int? port) async {
     if (PlatformCaps.isAndroid) {
-      final supported = await webview.WebViewFeature.isFeatureSupported(
-        webview.WebViewFeature.PROXY_OVERRIDE,
-      );
+      final supported =
+          await (_androidProxySupported?.call() ??
+              webview.WebViewFeature.isFeatureSupported(
+                webview.WebViewFeature.PROXY_OVERRIDE,
+              ));
       if (!supported) throw UnsupportedError('WebView proxy unavailable');
-      final controller = webview.ProxyController.instance();
+      // flutter_inappwebview's AndroidProxyController discards the boolean
+      // return value from ProxyManager.java (which returns false if
+      // ProxyController is unavailable). Call the plugin channel directly and
+      // fail closed unless native confirms true.
       if (port == null) {
-        await controller.clearProxyOverride();
-      } else {
-        await controller.setProxyOverride(
-          settings: webview.ProxySettings(
-            proxyRules: [webview.ProxyRule(url: 'http://127.0.0.1:$port')],
-            removeImplicitRules: true,
-          ),
+        final cleared = await _androidProxyChannel.invokeMethod<bool>(
+          'clearProxyOverride',
+          const <String, dynamic>{},
         );
+        if (cleared == false) {
+          throw UnsupportedError('WebView proxy clear rejected');
+        }
+      } else {
+        final settings = webview.ProxySettings(
+          proxyRules: [webview.ProxyRule(url: 'http://127.0.0.1:$port')],
+          removeImplicitRules: true,
+        );
+        final applied = await _androidProxyChannel.invokeMethod<bool>(
+          'setProxyOverride',
+          <String, dynamic>{'settings': settings.toMap()},
+        );
+        if (applied != true) {
+          throw UnsupportedError('WebView proxy override rejected');
+        }
       }
       return;
     }

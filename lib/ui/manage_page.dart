@@ -444,33 +444,42 @@ Future<void> _addDevice(
     if (!context.mounted) return;
   }
 
+  // 仅新设备导入时提前挂起会话挂载，防止 notifier.add 后在代理选择抽屉打开期间
+  // AppShell 提前直连 Worker 并消耗一次性配对凭据。
+  final pendingImports = ref.read(pendingImportDevicesProvider.notifier);
+  if (duplicate == null) pendingImports.hold(device.id);
   try {
-    await notifier.add(device);
-  } catch (_) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10n.importFailed)));
+    try {
+      await notifier.add(device);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.importFailed)));
+      }
+      return;
     }
-    return;
+    if (!context.mounted) return;
+    final updated = ref.read(deviceListProvider);
+    final saved = findDuplicateRoom(updated, device);
+    if (saved == null) return;
+    if (duplicate != null) {
+      ref.read(activeTabProvider.notifier).set(updated.indexOf(saved));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.importDuplicate(saved.displayName(l10n)))),
+      );
+      return;
+    }
+    ZrHaptics.success();
+    await showPostAddProxyPrompt(context, ref, saved);
+    if (!context.mounted) return;
+    pendingImports.release(device.id);
+    final latest = ref.read(deviceListProvider);
+    final index = latest.indexWhere((d) => d.id == saved.id);
+    if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
+  } finally {
+    if (duplicate == null) pendingImports.release(device.id);
   }
-  if (!context.mounted) return;
-  final updated = ref.read(deviceListProvider);
-  final saved = findDuplicateRoom(updated, device);
-  if (saved == null) return;
-  if (duplicate != null) {
-    ref.read(activeTabProvider.notifier).set(updated.indexOf(saved));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.importDuplicate(saved.displayName(l10n)))),
-    );
-    return;
-  }
-  ZrHaptics.success();
-  await showPostAddProxyPrompt(context, ref, saved);
-  if (!context.mounted) return;
-  final latest = ref.read(deviceListProvider);
-  final index = latest.indexWhere((d) => d.id == saved.id);
-  if (index >= 0) ref.read(activeTabProvider.notifier).set(index);
 }
 
 const _maxPairingLinkLength = 512;

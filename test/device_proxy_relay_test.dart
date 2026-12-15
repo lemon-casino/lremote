@@ -277,6 +277,38 @@ void main() {
       expect(await client.input.moveNext(), isFalse);
     },
   );
+
+  test(
+    'HTTP/SOCKS5 relay runs in a background isolate and streams large payloads cleanly',
+    () async {
+      // 640 KiB exceeds the 256 KiB high-water mark so pause/resume backpressure
+      // and direct Socket.listen forwarding are exercised end-to-end.
+      final payload = List<int>.generate(640 * 1024, (i) => i & 255);
+      final connected = _Fixture();
+      final server = await connected.start((peer) async {
+        await peer.readHeaders();
+        await peer.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        final received = await peer.readBytes(payload.length);
+        expect(received, payload);
+        await peer.writeBytes(payload);
+      });
+      final relay = await _relay(server.port, ProxyKind.http);
+      expect(relay.stats.isolated, isTrue);
+      final client = await _client(relay);
+      await client.write('CONNECT $_authority HTTP/1.1\r\n\r\n');
+      expect(await client.readHeaders(), startsWith('HTTP/1.1 200 '));
+      await client.writeBytes(payload);
+      final echoed = await client.readBytes(payload.length);
+      expect(echoed, payload);
+      await client.socket.close();
+      await connected.completed;
+      // Allow isolate stats message to arrive on the main isolate.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(relay.stats.totalConnections, 1);
+      expect(relay.stats.failedConnections, 0);
+      expect(relay.stats.lastHandshakeMs, isNotNull);
+    },
+  );
 }
 
 Future<DeviceProxyRelay> _relay(

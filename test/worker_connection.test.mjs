@@ -281,6 +281,23 @@ test('tracks pairing and data phases, close codes, and boot errors', () => {
   assert.equal(page.phase(), 'host-reconnecting');
   assert.equal(page.closeCode(), 1013);
 
+  const disconnectedByDesktop = new page.window.WebSocket(socketUrl);
+  disconnectedByDesktop.emit('close', { code: 4009, reason: 'disconnected by desktop' });
+  assert.equal(page.state(), 'offline');
+  assert.equal(page.phase(), 'disconnected-by-desktop');
+  assert.equal(page.closeCode(), 4009);
+
+  const replaced = new page.window.WebSocket(socketUrl);
+  replaced.emit('close', { code: 4008, reason: 'replaced by newer connection' });
+  assert.equal(page.state(), 'offline');
+  assert.equal(page.phase(), 'replaced');
+  assert.equal(page.closeCode(), 4008);
+
+  const busy = new page.window.WebSocket(socketUrl);
+  busy.emit('close', { code: 4008, reason: 'room busy' });
+  assert.equal(page.phase(), 'room-busy');
+  assert.equal(page.closeCode(), 4008);
+
   const expired = new page.window.WebSocket(pairingUrl);
   expired.emit('close', { code: 4005 });
   assert.equal(page.phase(), 'pairing-expired');
