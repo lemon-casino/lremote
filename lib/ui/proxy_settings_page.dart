@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/app_localizations.dart';
@@ -176,7 +177,8 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
     }
 
     final check = ref.read(proxyConnectivityProvider);
-    Future<(RemoteDevice, ProxyConnectivityResult)> probe(
+    final directCheck = ref.read(proxyDirectConnectivityProvider);
+    Future<(RemoteDevice, ProxyTimedCheckResult?, ProxyTimedCheckResult)> probe(
       RemoteDevice device,
     ) async {
       final worker = Uri.tryParse(device.baseUrl)?.removeFragment();
@@ -186,14 +188,29 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
             worker.host.isNotEmpty &&
             !worker.hasQuery &&
             !worker.authority.contains('@')) {
-          return (device, await check(settings, worker));
+          final watch = Stopwatch()..start();
+          final proxyFuture = check(settings, worker).then((res) {
+            watch.stop();
+            return (result: res, elapsedMs: watch.elapsedMilliseconds);
+          });
+          final directFuture = directCheck(worker);
+          final pair = await Future.wait<Object?>([directFuture, proxyFuture]);
+          return (
+            device,
+            pair[0] as ProxyTimedCheckResult?,
+            pair[1] as ProxyTimedCheckResult,
+          );
         }
       } catch (_) {
         // Results display a generic failure without proxy or request data.
       }
       return (
         device,
-        (status: ProxyConnectivityStatus.failed, httpStatus: null),
+        null,
+        (
+          result: (status: ProxyConnectivityStatus.failed, httpStatus: null),
+          elapsedMs: null,
+        ),
       );
     }
 
@@ -201,7 +218,8 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
     setState(() => _testing = true);
     try {
       const batchSize = 3;
-      final results = <(RemoteDevice, ProxyConnectivityResult)>[];
+      final results =
+          <(RemoteDevice, ProxyTimedCheckResult?, ProxyTimedCheckResult)>[];
       for (var index = 0; index < devices.length; index += batchSize) {
         if (!mounted) return;
         final batch = devices.skip(index).take(batchSize);
@@ -217,13 +235,13 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final (device, result) in results)
+              for (final (device, directResult, proxyResult) in results)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(device.displayName(l10n)),
                   subtitle: Text(
                     '${l10n.roomIdShort(device.roomIdSuffix)} · '
-                    '${_connectivityLabel(result, l10n)}',
+                    '${directResult == null ? _connectivityLabel(proxyResult.result, l10n) : l10n.proxyConnectivityCompareLine(_timedConnectivityLabel(directResult, l10n), _timedConnectivityLabel(proxyResult, l10n))}',
                   ),
                 ),
             ],
@@ -239,6 +257,68 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
     } finally {
       if (mounted) setState(() => _testing = false);
     }
+  }
+
+  void _applyPreset(ProxyKind kind, String host, int port) {
+    if (_busy) return;
+    setState(() {
+      _enabled = true;
+      _kind = kind;
+      _host.text = host;
+      _port.text = port.toString();
+    });
+    _formKey.currentState?.validate();
+  }
+
+  Future<void> _pasteProxyFromClipboard() async {
+    if (_busy) return;
+    final l10n = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final clip = await Clipboard.getData('text/plain');
+      if (!mounted) return;
+      final parsed = ProxySettings.tryParseUri(
+        clip?.text ?? '',
+        defaultKind: _kind,
+        enabled: true,
+        deviceIds: _deviceIds,
+      );
+      if (parsed == null) {
+        messenger.showSnackBar(SnackBar(content: Text(l10n.proxyPasteFailed)));
+        return;
+      }
+      setState(() {
+        _enabled = true;
+        _kind = parsed.kind;
+        _host.text = parsed.host;
+        _port.text = parsed.port.toString();
+        _username.text = parsed.username;
+        _password.text = parsed.password;
+      });
+      _formKey.currentState?.validate();
+      final protocol = parsed.kind.name.toUpperCase();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.proxyPasteSuccess('$protocol ${parsed.host}:${parsed.port}'),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(l10n.proxyPasteFailed)));
+    }
+  }
+
+  String _timedConnectivityLabel(
+    ProxyTimedCheckResult timed,
+    AppLocalizations l10n,
+  ) {
+    if (timed.result.status == ProxyConnectivityStatus.reachable &&
+        timed.elapsedMs != null) {
+      return l10n.proxyConnectivityReachableMs(timed.elapsedMs!);
+    }
+    return _connectivityLabel(timed.result, l10n);
   }
 
   String _connectivityLabel(
@@ -281,32 +361,109 @@ class _ProxySettingsFormState extends ConsumerState<_ProxySettingsForm> {
                             if (!value) _formKey.currentState?.validate();
                           },
                   ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<ProxyKind>(
-                    key: const Key('proxy-settings-kind'),
-                    initialValue: _kind,
-                    decoration: InputDecoration(
-                      labelText: l10n.proxySettingsProtocol,
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: ProxyKind.http,
-                        child: Text('HTTP'),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.proxyPresetsLabel,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: context.zt.textLo,
+                          ),
+                        ),
                       ),
-                      DropdownMenuItem(
-                        value: ProxyKind.https,
-                        child: Text('HTTPS'),
-                      ),
-                      DropdownMenuItem(
-                        value: ProxyKind.socks5,
-                        child: Text('SOCKS5'),
+                      TextButton.icon(
+                        key: const Key('proxy-settings-paste-uri'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: _busy ? null : _pasteProxyFromClipboard,
+                        icon: const Icon(Icons.content_paste_rounded, size: 15),
+                        label: Text(l10n.proxyPasteClipboard),
                       ),
                     ],
-                    onChanged: _busy
-                        ? null
-                        : (value) {
-                            if (value != null) setState(() => _kind = value);
-                          },
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ActionChip(
+                        key: const Key('proxy-preset-clash-socks'),
+                        label: const Text('Clash SOCKS5 :7890'),
+                        onPressed: _busy
+                            ? null
+                            : () => _applyPreset(
+                                ProxyKind.socks5,
+                                '127.0.0.1',
+                                7890,
+                              ),
+                      ),
+                      ActionChip(
+                        key: const Key('proxy-preset-clash-http'),
+                        label: const Text('HTTP :7890'),
+                        onPressed: _busy
+                            ? null
+                            : () => _applyPreset(
+                                ProxyKind.http,
+                                '127.0.0.1',
+                                7890,
+                              ),
+                      ),
+                      ActionChip(
+                        key: const Key('proxy-preset-v2ray'),
+                        label: const Text('v2rayNG :10808'),
+                        onPressed: _busy
+                            ? null
+                            : () => _applyPreset(
+                                ProxyKind.socks5,
+                                '127.0.0.1',
+                                10808,
+                              ),
+                      ),
+                      ActionChip(
+                        key: const Key('proxy-preset-singbox'),
+                        label: const Text('Sing-box :2080'),
+                        onPressed: _busy
+                            ? null
+                            : () => _applyPreset(
+                                ProxyKind.socks5,
+                                '127.0.0.1',
+                                2080,
+                              ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  KeyedSubtree(
+                    key: ValueKey('proxy-kind-wrap-${_kind.name}'),
+                    child: DropdownButtonFormField<ProxyKind>(
+                      key: const Key('proxy-settings-kind'),
+                      initialValue: _kind,
+                      decoration: InputDecoration(
+                        labelText: l10n.proxySettingsProtocol,
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: ProxyKind.http,
+                          child: Text('HTTP'),
+                        ),
+                        DropdownMenuItem(
+                          value: ProxyKind.https,
+                          child: Text('HTTPS'),
+                        ),
+                        DropdownMenuItem(
+                          value: ProxyKind.socks5,
+                          child: Text('SOCKS5'),
+                        ),
+                      ],
+                      onChanged: _busy
+                          ? null
+                          : (value) {
+                              if (value != null) setState(() => _kind = value);
+                            },
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(

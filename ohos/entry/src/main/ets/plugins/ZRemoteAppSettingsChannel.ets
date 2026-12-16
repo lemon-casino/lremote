@@ -2,14 +2,11 @@ import { MethodChannel, MethodCallHandler, MethodCall, MethodResult, BinaryMesse
 import Want from '@ohos.app.ability.Want';
 import common from '@ohos.app.ability.common';
 import { BusinessError } from '@ohos.base';
+import fs from '@ohos.file.fs';
+import picker from '@ohos.file.picker';
 
 /**
- * zremote/app（鸿蒙车道 C）。
- *
- * 对齐 Android MainActivity 的 openAppSettings：跳转本应用的应用信息页
- * （系统设置），OH 走系统设置应用的 action.settings.app.info 隐式 want，
- * parameters.appId 传本应用 bundleName。失败返回 error('open_failed')，
- * Dart 侧 AppSettings.open 会 catch 后静默降级。
+ * zremote/app（鸿蒙车道 C）：支持打开应用系统设置与系统图库选图识别二维码。
  */
 const CHANNEL_NAME = 'zremote/app';
 
@@ -39,6 +36,44 @@ export class ZRemoteAppSettingsChannel {
         result.error('open_failed', `${err.code}: ${err.message}`, null);
       });
   }
+
+  pickImage(result: MethodResult): void {
+    try {
+      const options = new picker.PhotoSelectOptions();
+      options.MIMEType = picker.PhotoViewMIMETypes.IMAGE_TYPE;
+      options.maxSelectNumber = 1;
+      const photoPicker = new picker.PhotoViewPicker();
+      photoPicker.select(options)
+        .then((selected: picker.PhotoSelectResult) => {
+          const uris = selected.photoUris;
+          if (!uris || uris.length === 0 || !uris[0]) {
+            result.success(null);
+            return;
+          }
+          let srcFile: fs.File | null = null;
+          try {
+            srcFile = fs.openSync(uris[0], fs.OpenMode.READ_ONLY);
+            const destPath = `${this.context.cacheDir}/qr_album_pick.img`;
+            fs.copyFileSync(srcFile.fd, destPath);
+            result.success(destPath);
+          } catch (_copyErr) {
+            result.success(null);
+          } finally {
+            if (srcFile != null) {
+              try {
+                fs.closeSync(srcFile);
+              } catch (_closeErr) {
+              }
+            }
+          }
+        })
+        .catch((_err: BusinessError) => {
+          result.success(null);
+        });
+    } catch (_err) {
+      result.success(null);
+    }
+  }
 }
 
 class ZRemoteAppSettingsHandler implements MethodCallHandler {
@@ -51,6 +86,8 @@ class ZRemoteAppSettingsHandler implements MethodCallHandler {
   onMethodCall(call: MethodCall, result: MethodResult): void {
     if (call.method === 'openAppSettings') {
       this.owner.openAppSettings(result);
+    } else if (call.method === 'pickImage') {
+      this.owner.pickImage(result);
     } else {
       result.notImplemented();
     }

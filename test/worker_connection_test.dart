@@ -37,6 +37,13 @@ void main() {
         closeCode: null,
         bootError: null,
         bootLoading: false,
+        rttMs: null,
+        reconnectCount: 0,
+        workspaceName: null,
+        gitBranch: null,
+        agentState: 'idle',
+        runningTasks: 0,
+        pendingApprovals: 0,
       ),
     );
     expect(
@@ -50,10 +57,41 @@ void main() {
         closeCode: 4005,
         bootError: 'script-error',
         bootLoading: true,
+        rttMs: null,
+        reconnectCount: 0,
+        workspaceName: null,
+        gitBranch: null,
+        agentState: 'idle',
+        runningTasks: 0,
+        pendingApprovals: 0,
+      ),
+    );
+    expect(
+      WorkerConnection.readDetails(
+        '["online","MainPC","online",null,null,false,68,2,"zcode-full","L-GO","waiting_approval",1,3]',
+      ),
+      (
+        state: 'online',
+        desktopName: 'MainPC',
+        phase: 'online',
+        closeCode: null,
+        bootError: null,
+        bootLoading: false,
+        rttMs: 68,
+        reconnectCount: 2,
+        workspaceName: 'zcode-full',
+        gitBranch: 'L-GO',
+        agentState: 'waiting_approval',
+        runningTasks: 1,
+        pendingApprovals: 3,
       ),
     );
     expect(
       WorkerConnection.readDetailState,
+      isNot(matches(RegExp(r'(?<!:)//|/\*'))),
+    );
+    expect(
+      WorkerConnection.handleBackScript,
       isNot(matches(RegExp(r'(?<!:)//|/\*'))),
     );
   });

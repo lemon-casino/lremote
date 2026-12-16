@@ -651,5 +651,188 @@
         "type": "int"
       }
     }
-  }
+  },
+  "deviceAuthPending": "Pending",
+  "deviceAuthAuthorized": "Authorized",
+  "deviceAuthRevoked": "Re-pair needed",
+  "deviceLastConnectedJustNow": "Active just now",
+  "deviceLastConnectedMinutes": "Active {minutes}m ago",
+  "@deviceLastConnectedMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "deviceLastConnectedHours": "Active {hours}h ago",
+  "@deviceLastConnectedHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "deviceLastConnectedDate": "Last active {date}",
+  "@deviceLastConnectedDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "chipHostOnline": "Host online",
+  "chipHostOffline": "Host offline",
+  "homeSmartClipTitle": "New pairing link detected in clipboard",
+  "homeSmartClipAction": "Tap to connect device",
+  "homeSmartClipDismiss": "Dismiss clipboard prompt",
+  "settingsClientNameTitle": "This phone's display name",
+  "settingsClientNameUnset": "Default (auto-detected from device)",
+  "settingsClientNameSheetTitle": "Set phone display name",
+  "settingsClientNameSheetSub": "Shown on the desktop approval card when pairing with a new computer",
+  "settingsClientNameHint": "e.g. Lemon's Phone (leave blank for default)",
+  "agentStateRunning": "AI running",
+  "agentStateIdle": "AI idle",
+  "agentPendingApprovals": "{count} pending",
+  "@agentPendingApprovals": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionRttDirect": "Direct {ms}ms",
+  "@sessionRttDirect": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionRttProxy": "Proxy {ms}ms",
+  "@sessionRttProxy": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsRttLine": "Live RTT: {ms}ms ({reconnects} reconnects)",
+  "@diagnosticsRttLine": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      },
+      "reconnects": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsReconnectsOnlyLine": "Reconnects: {reconnects}",
+  "@diagnosticsReconnectsOnlyLine": {
+    "placeholders": {
+      "reconnects": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsWorkspaceLine": "Workspace: {workspace} ({state})",
+  "@diagnosticsWorkspaceLine": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "quickSwitcherTitle": "Switch device",
+  "quickSwitcherBackToLibrary": "Back to device library",
+  "sessionFullscreenEnter": "Fullscreen",
+  "sessionFullscreenExit": "Exit fullscreen",
+  "keepAliveIdleTitle": "LLink running in background",
+  "keepAliveIdleBody": "Keeping remote sessions connected",
+  "keepAliveConnectedTitle": "{device} · Connected",
+  "@keepAliveConnectedTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "keepAliveApprovalBody": "{workspace} has {count} action(s) awaiting approval",
+  "@keepAliveApprovalBody": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "keepAliveRunningBody": "{workspace} · AI task in progress",
+  "@keepAliveRunningBody": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "alertApprovalTitle": "{device} awaiting approval",
+  "@alertApprovalTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "alertCompletedTitle": "{device} task completed",
+  "@alertCompletedTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "alertCompletedBody": "{workspace} finished running and is now idle",
+  "@alertCompletedBody": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "proxyPresetsLabel": "Local proxy presets",
+  "proxyPasteClipboard": "Paste proxy URI",
+  "proxyPasteSuccess": "Filled proxy: {summary}",
+  "@proxyPasteSuccess": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "proxyPasteFailed": "No valid proxy found in clipboard (supports socks5://, http://, or host:port)",
+  "proxyConnectivityReachableMs": "OK ({ms}ms)",
+  "@proxyConnectivityReachableMs": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "proxyConnectivityCompareLine": "Direct: {direct}  →  Proxy: {proxy}",
+  "@proxyConnectivityCompareLine": {
+    "placeholders": {
+      "direct": {
+        "type": "String"
+      },
+      "proxy": {
+        "type": "String"
+      }
+    }
+  },
+  "scannerPickAlbum": "From album",
+  "scannerAlbumNoQr": "No valid LCode pairing QR code found in image"
 }

@@ -1,21 +1,25 @@
 import Flutter
 import Network
+import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate {
+@objc class AppDelegate: FlutterAppDelegate, PHPickerViewControllerDelegate {
+  private var pendingImageResult: FlutterResult?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
     if let registrar = registrar(forPlugin: "LLinkWebViewProxy") {
-      let channel = FlutterMethodChannel(
+      let proxyChannel = FlutterMethodChannel(
         name: "llink/webview-proxy",
         binaryMessenger: registrar.messenger()
       )
-      channel.setMethodCallHandler { call, result in
+      proxyChannel.setMethodCallHandler { call, result in
         guard call.method == "set" else {
           result(FlutterMethodNotImplemented)
           return
@@ -23,7 +27,71 @@ import WebKit
         result(Self.setWebViewProxy(call.arguments))
       }
     }
+    if let appRegistrar = registrar(forPlugin: "ZRemoteAppChannel") {
+      let appChannel = FlutterMethodChannel(
+        name: "zremote/app",
+        binaryMessenger: appRegistrar.messenger()
+      )
+      appChannel.setMethodCallHandler { [weak self] call, result in
+        switch call.method {
+        case "openAppSettings":
+          if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url, options: [:]) { _ in
+              result(nil)
+            }
+          } else {
+            result(nil)
+          }
+        case "pickImage":
+          self?.presentImagePicker(result: result)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  private func presentImagePicker(result: @escaping FlutterResult) {
+    guard pendingImageResult == nil,
+      let presenter = window?.rootViewController
+    else {
+      result(nil)
+      return
+    }
+    var config = PHPickerConfiguration()
+    config.filter = .images
+    config.selectionLimit = 1
+    let picker = PHPickerViewController(configuration: config)
+    picker.delegate = self
+    pendingImageResult = result
+    presenter.present(picker, animated: true)
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    guard let callback = pendingImageResult else { return }
+    pendingImageResult = nil
+    guard let provider = results.first?.itemProvider,
+      provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+    else {
+      callback(nil)
+      return
+    }
+    provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+      var copiedPath: String?
+      if let src = url {
+        let dest = URL(fileURLWithPath: NSTemporaryDirectory())
+          .appendingPathComponent("qr_album_pick.img")
+        try? FileManager.default.removeItem(at: dest)
+        if (try? FileManager.default.copyItem(at: src, to: dest)) != nil {
+          copiedPath = dest.path
+        }
+      }
+      DispatchQueue.main.async {
+        callback(copiedPath)
+      }
+    }
   }
 
   private static func setWebViewProxy(_ arguments: Any?) -> Bool {

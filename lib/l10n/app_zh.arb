@@ -938,5 +938,188 @@
         "type": "int"
       }
     }
-  }
+  },
+  "deviceAuthPending": "待确认",
+  "deviceAuthAuthorized": "已授权",
+  "deviceAuthRevoked": "需重配",
+  "deviceLastConnectedJustNow": "刚刚在线",
+  "deviceLastConnectedMinutes": "{minutes} 分钟前在线",
+  "@deviceLastConnectedMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "deviceLastConnectedHours": "{hours} 小时前在线",
+  "@deviceLastConnectedHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "deviceLastConnectedDate": "最近在线 {date}",
+  "@deviceLastConnectedDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "chipHostOnline": "桌面在线",
+  "chipHostOffline": "桌面离线",
+  "homeSmartClipTitle": "检测到剪贴板中有新的配对链接",
+  "homeSmartClipAction": "点击一键接入设备",
+  "homeSmartClipDismiss": "忽略本次剪贴板提示",
+  "settingsClientNameTitle": "本机显示名称",
+  "settingsClientNameUnset": "默认（自动识别手机型号）",
+  "settingsClientNameSheetTitle": "设置本机显示名称",
+  "settingsClientNameSheetSub": "配对新电脑时，桌面端授权卡片将直接显示此名称",
+  "settingsClientNameHint": "例如：Lemon 的手机（留空恢复默认）",
+  "agentStateRunning": "AI 执行中",
+  "agentStateIdle": "AI 空闲",
+  "agentPendingApprovals": "{count} 项待审批",
+  "@agentPendingApprovals": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionRttDirect": "直连 {ms}ms",
+  "@sessionRttDirect": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "sessionRttProxy": "代理 {ms}ms",
+  "@sessionRttProxy": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsRttLine": "实时延迟：{ms}ms（重连 {reconnects} 次）",
+  "@diagnosticsRttLine": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      },
+      "reconnects": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsReconnectsOnlyLine": "累计重连：{reconnects} 次",
+  "@diagnosticsReconnectsOnlyLine": {
+    "placeholders": {
+      "reconnects": {
+        "type": "int"
+      }
+    }
+  },
+  "diagnosticsWorkspaceLine": "远端工作区：{workspace}（{state}）",
+  "@diagnosticsWorkspaceLine": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "quickSwitcherTitle": "切换设备",
+  "quickSwitcherBackToLibrary": "返回设备库",
+  "sessionFullscreenEnter": "沉浸全屏",
+  "sessionFullscreenExit": "退出全屏",
+  "keepAliveIdleTitle": "LLink 后台守护中",
+  "keepAliveIdleBody": "正在保持会话连接与状态同步",
+  "keepAliveConnectedTitle": "{device} · 已连接",
+  "@keepAliveConnectedTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "keepAliveApprovalBody": "{workspace} 有 {count} 项操作等待审批确认",
+  "@keepAliveApprovalBody": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "keepAliveRunningBody": "{workspace} · AI 正在执行任务",
+  "@keepAliveRunningBody": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "alertApprovalTitle": "{device} 等待审批确认",
+  "@alertApprovalTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "alertCompletedTitle": "{device} 任务执行完成",
+  "@alertCompletedTitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "alertCompletedBody": "{workspace} 当前任务已回到空闲状态",
+  "@alertCompletedBody": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "proxyPresetsLabel": "常用本机端口预设",
+  "proxyPasteClipboard": "粘贴解析代理",
+  "proxyPasteSuccess": "已填入代理：{summary}",
+  "@proxyPasteSuccess": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "proxyPasteFailed": "剪贴板中未识别到有效代理地址（支持 socks5://、http:// 或 host:port）",
+  "proxyConnectivityReachableMs": "可达 ({ms}ms)",
+  "@proxyConnectivityReachableMs": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "proxyConnectivityCompareLine": "直连：{direct}  →  代理：{proxy}",
+  "@proxyConnectivityCompareLine": {
+    "placeholders": {
+      "direct": {
+        "type": "String"
+      },
+      "proxy": {
+        "type": "String"
+      }
+    }
+  },
+  "scannerPickAlbum": "相册选图",
+  "scannerAlbumNoQr": "所选图片中未识别到有效的 LCode 配对二维码"
 }

@@ -13,7 +13,10 @@ final class WorkerWebView {
   final Uri url;
   final String storageScript;
 
-  static WorkerWebView? forDevice(RemoteDevice device) {
+  static WorkerWebView? forDevice(
+    RemoteDevice device, {
+    String? clientDeviceName,
+  }) {
     final base = Uri.tryParse(device.baseUrl);
     final capability = device.capability;
     if (base == null ||
@@ -28,17 +31,21 @@ final class WorkerWebView {
       return null;
     }
     final storageId = base64Url.encode(utf8.encode(device.id));
-    final arguments = <Object>[
+    final sanitizedClientName = RemoteDevice.readDesktopName(clientDeviceName);
+    final recoveryList = capability != null
+        ? device.recoveryRoomIds
+              .where((room) => room != device.roomId && _roomId.hasMatch(room))
+              .take(2)
+              .toList(growable: false)
+        : const <String>[];
+    final arguments = <Object?>[
       base.origin,
       base.path,
       device.roomId,
       storageId,
-      if (capability != null)
-        device.recoveryRoomIds
-            .where((room) => room != device.roomId && _roomId.hasMatch(room))
-            .take(2)
-            .toList(growable: false),
-    ].map(_jsString).join(', ');
+      if (capability != null || sanitizedClientName != null) recoveryList,
+      ?sanitizedClientName,
+    ].map(_jsValue).join(', ');
     return WorkerWebView._(
       LinkBuilder.buildUrl(device),
       '$_storageScript($arguments);',
@@ -59,7 +66,7 @@ final class WorkerWebView {
       matchesRoom(candidate) &&
       (!candidate.hasFragment || candidate.fragment == url.fragment);
 
-  static String _jsString(Object value) =>
+  static String _jsValue(Object? value) =>
       jsonEncode(value).replaceAll('/', r'\u002f').replaceAll('*', r'\u002a');
 
   static const readState = 'window.__lremotePairingState';
@@ -72,12 +79,21 @@ final class WorkerWebView {
 // A same-origin link replacement can borrow this device's last stored grant
 // until the SPA verifies it or falls back to the new invitation.
 const _storageScript = r'''
-(function (origin, path, roomId, deviceId, recoveryRooms) {
+(function (origin, path, roomId, deviceId, recoveryRooms, clientDeviceName) {
   'use strict';
   const isRoom = () => window.top === window &&
     location.origin === origin && location.pathname === path &&
     !location.search;
   if (!isRoom() || Object.prototype.hasOwnProperty.call(window, '__lremotePairingState')) return;
+
+  const normalizedClientName = typeof clientDeviceName === 'string' && clientDeviceName.length <= 64
+    ? clientDeviceName.trim()
+    : '';
+  if (normalizedClientName) {
+    Object.defineProperty(window, '__lremoteClientDeviceName', {
+      get: () => isRoom() ? normalizedClientName : undefined
+    });
+  }
 
   const currentKey = 'lcode:remote-pairing:device:v1';
   const keys = new Set([currentKey, 'lcode:remote-pairing:device', 'zcode:remote-pairing:device']);
@@ -91,6 +107,16 @@ const _storageScript = r'''
   const fragment = location.hash;
   const invited = new URLSearchParams(fragment.slice(1)).has('c');
   let state = 'ready';
+
+  const pushPairingState = next => {
+    state = next;
+    if (!isRoom()) return;
+    try {
+      window.flutter_inappwebview?.callHandler?.('lremotePairing', next);
+    } catch {
+      return;
+    }
+  };
 
   const credential = (raw, expectedRoom = roomId) => {
     try {
@@ -150,15 +176,16 @@ const _storageScript = r'''
     originalSet.call(this, storageKey, value);
     if (invited && key === currentKey && storageKey !== key &&
         this === durableStorage() && credential(originalGet.call(this, storageKey))) {
-      state = 'stored';
       recovery = null;
       if (location.hash === fragment) {
         try {
           history.replaceState(history.state, '', path);
         } catch {
+          pushPairingState('stored');
           return;
         }
       }
+      pushPairingState('stored');
     }
   };
   prototype.removeItem = function (key) {
@@ -182,7 +209,7 @@ const _storageScript = r'''
           continue;
         }
       }
-      state = 'retry';
+      pushPairingState('retry');
     }
   };
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,7 @@ import '../services/app_settings.dart';
 import '../services/device_import.dart';
 import '../services/keepalive.dart';
 import '../services/link_builder.dart';
+import '../services/room_presence_probe.dart';
 import '../state/app_lifecycle.dart';
 import '../state/behavior.dart';
 import '../state/proxy_settings.dart';
@@ -29,118 +32,11 @@ import 'status_led.dart';
 import 'tactile_button.dart';
 import 'settings_page.dart';
 
-class ManagePage extends ConsumerWidget {
+class ManagePage extends ConsumerStatefulWidget {
   const ManagePage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final devices = ref.watch(deviceListProvider);
-    final l10n = AppLocalizations.of(context)!;
-
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: context.zt.hairline, width: 0.8),
-                ),
-              ),
-              padding: const EdgeInsets.fromLTRB(16, 6, 8, 10),
-              child: SizedBox(
-                height: 48,
-                child: Row(
-                  children: [
-                    Image.asset('assets/brand/mark.png', width: 24, height: 24),
-                    const SizedBox(width: 10),
-                    Text(
-                      l10n.appName,
-                      key: const Key('manage-brand-title'),
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 2.5,
-                        color: context.zt.textHi,
-                      ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: l10n.addDeviceCardTitle,
-                      onPressed: () => showImportOptions(context, ref),
-                      icon: Icon(Icons.add, color: context.zt.textLo),
-                    ),
-                    const _SettingsGear(),
-                  ],
-                ),
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
-                children: [
-                  SectionLabel(l10n.manageTitle),
-                  if (devices.isEmpty)
-                    _EmptyHint(
-                      onScan: () => _openScanner(context, ref),
-                      onPaste: () => _showPasteDialog(context, ref),
-                    )
-                  else ...[
-                    _TelemetryBanner(devices: devices),
-                    const SizedBox(height: 12),
-                    ReorderableListView(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      padding: const EdgeInsets.only(top: 2, bottom: 2),
-                      buildDefaultDragHandles: false,
-                      onReorder: (oldIndex, newIndex) => ref
-                          .read(deviceListProvider.notifier)
-                          .reorder(oldIndex, newIndex),
-                      proxyDecorator: (child, index, animation) {
-                        return AnimatedBuilder(
-                          animation: animation,
-                          builder: (context, _) {
-                            final animValue = Curves.easeInOut.transform(
-                              animation.value,
-                            );
-                            final scale = 1.0 + 0.02 * animValue;
-                            return Transform.scale(
-                              scale: scale,
-                              child: Material(
-                                color: Colors.transparent,
-                                elevation: 0,
-                                shadowColor: Colors.transparent,
-                                surfaceTintColor: Colors.transparent,
-                                type: MaterialType.transparency,
-                                child: child,
-                              ),
-                            );
-                          },
-                        );
-                      },
-                      children: [
-                        for (var i = 0; i < devices.length; i++)
-                          _DeviceCard(
-                            key: ValueKey(devices[i].id),
-                            device: devices[i],
-                            index: i,
-                          ),
-                      ],
-                    ),
-                    _AddDeviceCard(
-                      onTap: () => showImportOptions(context, ref),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  ConsumerState<ManagePage> createState() => _ManagePageState();
 
   static Future<void> showImportOptions(
     BuildContext context,
@@ -412,6 +308,209 @@ class ManagePage extends ConsumerWidget {
         }
         await _applyReplaceLink(context, ref, device, parsed);
     }
+  }
+}
+
+class _ManagePageState extends ConsumerState<ManagePage> {
+  String? _pendingClipRaw;
+  String? _dismissedClipRaw;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshHomeState());
+    });
+  }
+
+  Future<void> _refreshHomeState() async {
+    await Future.wait([
+      ref.read(roomPresenceProvider.notifier).refresh(),
+      _probeClipboard(),
+    ]);
+  }
+
+  Future<void> _probeClipboard() async {
+    try {
+      final clip = await Clipboard.getData('text/plain');
+      if (!mounted) return;
+      final raw = clip?.text?.trim();
+      if (raw == null || raw.isEmpty || raw == _dismissedClipRaw) {
+        if (_pendingClipRaw != null) setState(() => _pendingClipRaw = null);
+        return;
+      }
+      final parsed = LinkBuilder.parse(raw);
+      if (parsed == null) {
+        if (_pendingClipRaw != null) setState(() => _pendingClipRaw = null);
+        return;
+      }
+      final existing = findDuplicateRoom(ref.read(deviceListProvider), parsed);
+      final alreadySaved =
+          existing != null &&
+          (parsed.capability == null ||
+              existing.capability == parsed.capability);
+      final next = alreadySaved ? null : raw;
+      if (next != _pendingClipRaw) {
+        setState(() => _pendingClipRaw = next);
+      }
+    } catch (_) {
+      // System clipboard may be restricted while backgrounded.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final devices = ref.watch(deviceListProvider);
+    final l10n = AppLocalizations.of(context)!;
+
+    ref.listen<AppLifecycleState>(appLifecycleProvider, (prev, next) {
+      if (next == AppLifecycleState.resumed) {
+        unawaited(_refreshHomeState());
+      }
+    });
+    ref.listen<List<RemoteDevice>>(deviceListProvider, (prev, next) {
+      if ((prev?.length ?? 0) != next.length) {
+        unawaited(_refreshHomeState());
+      }
+    });
+
+    final clipRaw = _pendingClipRaw;
+
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: context.zt.hairline, width: 0.8),
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 6, 8, 10),
+              child: SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    Image.asset('assets/brand/mark.png', width: 24, height: 24),
+                    const SizedBox(width: 10),
+                    Text(
+                      l10n.appName,
+                      key: const Key('manage-brand-title'),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 2.5,
+                        color: context.zt.textHi,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: l10n.addDeviceCardTitle,
+                      onPressed: () =>
+                          ManagePage.showImportOptions(context, ref),
+                      icon: Icon(Icons.add, color: context.zt.textLo),
+                    ),
+                    const _SettingsGear(),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: _refreshHomeState,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 40),
+                  children: [
+                    SectionLabel(l10n.manageTitle),
+                    if (clipRaw != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _HomeSmartClipBanner(
+                          title: l10n.homeSmartClipTitle,
+                          action: l10n.homeSmartClipAction,
+                          dismissTooltip: l10n.homeSmartClipDismiss,
+                          onImport: () async {
+                            setState(() {
+                              _dismissedClipRaw = clipRaw;
+                              _pendingClipRaw = null;
+                            });
+                            await ManagePage._importFromText(
+                              context,
+                              ref,
+                              clipRaw,
+                            );
+                          },
+                          onDismiss: () {
+                            setState(() {
+                              _dismissedClipRaw = clipRaw;
+                              _pendingClipRaw = null;
+                            });
+                          },
+                        ),
+                      ),
+                    if (devices.isEmpty)
+                      _EmptyHint(
+                        onScan: () => ManagePage._openScanner(context, ref),
+                        onPaste: () =>
+                            ManagePage._showPasteDialog(context, ref),
+                      )
+                    else ...[
+                      _TelemetryBanner(devices: devices),
+                      const SizedBox(height: 12),
+                      ReorderableListView(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        padding: const EdgeInsets.only(top: 2, bottom: 2),
+                        buildDefaultDragHandles: false,
+                        onReorder: (oldIndex, newIndex) => ref
+                            .read(deviceListProvider.notifier)
+                            .reorder(oldIndex, newIndex),
+                        proxyDecorator: (child, index, animation) {
+                          return AnimatedBuilder(
+                            animation: animation,
+                            builder: (context, _) {
+                              final animValue = Curves.easeInOut.transform(
+                                animation.value,
+                              );
+                              final scale = 1.0 + 0.02 * animValue;
+                              return Transform.scale(
+                                scale: scale,
+                                child: Material(
+                                  color: Colors.transparent,
+                                  elevation: 0,
+                                  shadowColor: Colors.transparent,
+                                  surfaceTintColor: Colors.transparent,
+                                  type: MaterialType.transparency,
+                                  child: child,
+                                ),
+                              );
+                            },
+                          );
+                        },
+                        children: [
+                          for (var i = 0; i < devices.length; i++)
+                            _DeviceCard(
+                              key: ValueKey(devices[i].id),
+                              device: devices[i],
+                              index: i,
+                            ),
+                        ],
+                      ),
+                      _AddDeviceCard(
+                        onTap: () => ManagePage.showImportOptions(context, ref),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -751,6 +850,86 @@ class _RoundCloseButton extends StatelessWidget {
           ),
         ),
         child: Icon(Icons.close_rounded, size: 15, color: zt.textLo),
+      ),
+    );
+  }
+}
+
+class _HomeSmartClipBanner extends StatelessWidget {
+  const _HomeSmartClipBanner({
+    required this.title,
+    required this.action,
+    required this.dismissTooltip,
+    required this.onImport,
+    required this.onDismiss,
+  });
+
+  final String title;
+  final String action;
+  final String dismissTooltip;
+  final VoidCallback onImport;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final zt = context.zt;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return CustomPaint(
+      key: const Key('home-smart-clip-banner'),
+      painter: ZrDashedBorderPainter(
+        color: zt.accent.withValues(alpha: isDark ? 0.5 : 0.45),
+        radius: 12,
+      ),
+      child: Material(
+        color: zt.accentSubtle.withValues(alpha: isDark ? 0.55 : 0.7),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          key: const Key('home-smart-clip-import'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: onImport,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 9, 4, 9),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome, size: 16, color: zt.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: zt.textHi,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        action,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: zt.accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: const Key('home-smart-clip-dismiss'),
+                  visualDensity: VisualDensity.compact,
+                  tooltip: dismissTooltip,
+                  onPressed: onDismiss,
+                  icon: Icon(Icons.close_rounded, size: 16, color: zt.textLo),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1208,6 +1387,8 @@ class _DeviceCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(sessionStatusProvider)[device.id];
+    final probedOnline = ref.watch(roomPresenceProvider)[device.id];
+    final telemetry = ref.watch(sessionTelemetryProvider)[device.id];
     final proxy = ref.watch(proxySettingsProvider).asData?.value;
     final proxyEnabled = proxy?.appliesTo(device.id) ?? false;
     final isActiveTab =
@@ -1218,12 +1399,52 @@ class _DeviceCard extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final displayName = device.displayName(l10n);
-    final platformIcon = _devicePlatformIcon(displayName);
+    final secondaryDesktop = device.secondaryDesktopName;
+    final platformIcon = _devicePlatformIcon(secondaryDesktop ?? displayName);
     final online = status == SessionStatus.online;
+    final hostOnline = online || (status == null && probedOnline == true);
     final pinned = device.pinned;
 
-    final chipColor = zt.statusColor(status);
-    final chipLabel = deviceStatusLabel(status, l10n);
+    final Color chipColor;
+    final String chipLabel;
+    if (status != null || probedOnline == null) {
+      chipColor = zt.statusColor(status);
+      chipLabel = deviceStatusLabel(status, l10n);
+    } else if (probedOnline) {
+      chipColor = zt.live;
+      chipLabel = l10n.chipHostOnline;
+    } else {
+      chipColor = zt.textTertiary;
+      chipLabel = l10n.chipHostOffline;
+    }
+
+    final (authLabel, authColor, authIcon) = switch (device.authState) {
+      DeviceAuthState.pending => (
+        l10n.deviceAuthPending,
+        zt.warn,
+        Icons.hourglass_top_rounded,
+      ),
+      DeviceAuthState.revoked => (
+        l10n.deviceAuthRevoked,
+        zt.danger,
+        Icons.gpp_bad_outlined,
+      ),
+      DeviceAuthState.authorized => (
+        l10n.deviceAuthAuthorized,
+        zt.textTertiary,
+        Icons.verified_user_outlined,
+      ),
+    };
+
+    final timeLabel = _formatDeviceActivityTime(device, l10n);
+    final workspacePodLabel = (online && telemetry?.workspaceName != null)
+        ? (telemetry!.gitBranch != null
+              ? '${telemetry.workspaceName} · ${telemetry.gitBranch}'
+              : telemetry.workspaceName!)
+        : Uri.parse(device.baseUrl).authority;
+    final workspacePodIcon = (online && telemetry?.workspaceName != null)
+        ? Icons.folder_open_rounded
+        : Icons.link_rounded;
 
     // P4-8：设备卡语义（TalkBack 读设备名 + 状态，长按菜单可被发现）。
     return GestureDetector(
@@ -1251,7 +1472,7 @@ class _DeviceCard extends ConsumerWidget {
                     height: 40,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(8),
-                      gradient: online
+                      gradient: hostOnline
                           ? (isDark
                                 ? LinearGradient(
                                     begin: Alignment.topLeft,
@@ -1263,11 +1484,11 @@ class _DeviceCard extends ConsumerWidget {
                                   )
                                 : null)
                           : null,
-                      color: online
+                      color: hostOnline
                           ? (isDark ? null : zt.accentSubtle)
                           : (isDark ? const Color(0xFF131620) : zt.field),
                       border: Border.all(
-                        color: online
+                        color: hostOnline
                             ? zt.accentBorder.withValues(
                                 alpha: isDark ? 0.45 : 0.6,
                               )
@@ -1280,7 +1501,7 @@ class _DeviceCard extends ConsumerWidget {
                     child: Icon(
                       platformIcon,
                       size: 21,
-                      color: online ? zt.accent : zt.textLo,
+                      color: hostOnline ? zt.accent : zt.textLo,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1302,6 +1523,22 @@ class _DeviceCard extends ConsumerWidget {
                             color: zt.textHi,
                           ),
                         ),
+                        if (secondaryDesktop != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            secondaryDesktop,
+                            key: ValueKey(
+                              'device-secondary-desktop-${device.id}',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: zt.textLo,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 5),
                         Wrap(
                           spacing: 6,
@@ -1313,6 +1550,42 @@ class _DeviceCard extends ConsumerWidget {
                               color: chipColor,
                               withLed: true,
                             ),
+                            if (online && telemetry != null) ...[
+                              if (telemetry.isWaitingApproval)
+                                _buildInlinePill(
+                                  key: ValueKey(
+                                    'device-approval-badge-${device.id}',
+                                  ),
+                                  icon: Icons.notification_important_rounded,
+                                  label: l10n.agentPendingApprovals(
+                                    telemetry.pendingApprovals,
+                                  ),
+                                  fg: zt.warn,
+                                  bg: zt.warn.withValues(alpha: 0.14),
+                                  border: zt.warn.withValues(alpha: 0.35),
+                                )
+                              else if (telemetry.isAgentRunning)
+                                _buildInlinePill(
+                                  key: ValueKey(
+                                    'device-running-badge-${device.id}',
+                                  ),
+                                  icon: Icons.auto_mode_rounded,
+                                  label: l10n.agentStateRunning,
+                                  fg: zt.accent,
+                                  bg: zt.accentSubtle,
+                                  border: zt.accentBorder,
+                                ),
+                              if (telemetry.rttMs != null)
+                                Text(
+                                  '${telemetry.rttMs}ms',
+                                  style: zrMono(
+                                    fontSize: 10.5,
+                                    color: telemetry.rttMs! > 800
+                                        ? zt.warn
+                                        : zt.textLo,
+                                  ),
+                                ),
+                            ],
                             if (proxyEnabled)
                               Container(
                                 key: ValueKey(
@@ -1520,8 +1793,8 @@ class _DeviceCard extends ConsumerWidget {
                   Expanded(
                     child: _metricPod(
                       context,
-                      icon: Icons.link_rounded,
-                      value: Uri.parse(device.baseUrl).authority,
+                      icon: workspacePodIcon,
+                      value: workspacePodLabel,
                       isDark: isDark,
                     ),
                   ),
@@ -1536,9 +1809,9 @@ class _DeviceCard extends ConsumerWidget {
                   Expanded(
                     child: _credentialPod(
                       context,
-                      dateText: l10n.deviceAddedOn(
-                        '${device.createdAt.month}/${device.createdAt.day}',
-                      ),
+                      dateText: '$authLabel · $timeLabel',
+                      icon: authIcon,
+                      accentColor: authColor,
                       isDark: isDark,
                     ),
                   ),
@@ -1722,9 +1995,66 @@ class _DeviceCard extends ConsumerWidget {
     );
   }
 
+  static String _formatDeviceActivityTime(
+    RemoteDevice device,
+    AppLocalizations l10n,
+  ) {
+    final last = device.lastConnectedAt;
+    if (last == null) {
+      return l10n.deviceAddedOn(
+        '${device.createdAt.month}/${device.createdAt.day}',
+      );
+    }
+    final diff = DateTime.now().difference(last);
+    if (diff.inMinutes < 1) return l10n.deviceLastConnectedJustNow;
+    if (diff.inMinutes < 60) {
+      return l10n.deviceLastConnectedMinutes(diff.inMinutes);
+    }
+    if (diff.inHours < 24) {
+      return l10n.deviceLastConnectedHours(diff.inHours);
+    }
+    return l10n.deviceLastConnectedDate('${last.month}/${last.day}');
+  }
+
+  static Widget _buildInlinePill({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required Color fg,
+    required Color bg,
+    required Color border,
+  }) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: border, width: 0.7),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 10.5, color: fg),
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _credentialPod(
     BuildContext context, {
     required String dateText,
+    required IconData icon,
+    required Color accentColor,
     required bool isDark,
   }) {
     final zt = context.zt;
@@ -1746,13 +2076,7 @@ class _DeviceCard extends ConsumerWidget {
             color: badgeBg,
             border: Border.all(color: badgeBorder, width: 0.7),
           ),
-          child: Center(
-            child: Icon(
-              Icons.shield_outlined,
-              size: 13.5,
-              color: zt.textTertiary,
-            ),
-          ),
+          child: Center(child: Icon(icon, size: 13.5, color: accentColor)),
         ),
         const SizedBox(width: 7),
         Expanded(
@@ -1764,7 +2088,9 @@ class _DeviceCard extends ConsumerWidget {
               fontSize: 12,
               fontWeight: FontWeight.w500,
               letterSpacing: -0.1,
-              color: zt.textTertiary,
+              color: accentColor == zt.textTertiary
+                  ? zt.textTertiary
+                  : accentColor,
             ),
           ),
         ),
@@ -2028,6 +2354,7 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
   DateTime? _lastInvalidNotice;
   bool _navigating = false;
   bool _torchOn = false;
+  bool _pickingAlbum = false;
 
   MobileScannerController? _controller;
 
@@ -2067,6 +2394,7 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
     if (controller == null) return;
     switch (state) {
       case AppLifecycleState.resumed:
+        if (_pickingAlbum) return;
         if (_permDenied) {
           _permDenied = false;
           setState(() {
@@ -2094,6 +2422,25 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
         backgroundColor: Colors.transparent,
         title: Text(AppLocalizations.of(context)!.scannerTitle),
         actions: [
+          IconButton(
+            key: const Key('scanner-pick-album'),
+            tooltip: AppLocalizations.of(context)!.scannerPickAlbum,
+            onPressed: _pickingAlbum ? null : _pickFromAlbum,
+            icon: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: Colors.white.withValues(alpha: 0.08),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              child: const Icon(
+                Icons.photo_library_outlined,
+                size: 18,
+                color: Colors.white70,
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'torch',
             onPressed: () {
@@ -2147,7 +2494,7 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
                 return const SizedBox.shrink();
               }
               _permDenied = true;
-              return _PermDeniedView();
+              return _PermDeniedView(onPickAlbum: _pickFromAlbum);
             },
           ),
           Positioned.fill(
@@ -2189,6 +2536,43 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
         ],
       ),
     );
+  }
+
+  Future<void> _pickFromAlbum() async {
+    if (_pickingAlbum || _navigating) return;
+    setState(() => _pickingAlbum = true);
+    try {
+      final path = await AppSettings.pickImage();
+      if (!mounted || path == null) return;
+      final controller = _controller;
+      if (controller == null) return;
+      BarcodeCapture? capture;
+      try {
+        capture = await controller.analyzeImage(path);
+      } catch (_) {
+        capture = null;
+      }
+      if (!mounted) return;
+      final hasValidQr =
+          capture != null &&
+          capture.barcodes.any(
+            (b) =>
+                b.format == BarcodeFormat.qrCode &&
+                b.rawValue != null &&
+                LinkBuilder.parse(b.rawValue!) != null,
+          );
+      if (hasValidQr) {
+        await _onDetect(capture);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.scannerAlbumNoQr),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pickingAlbum = false);
+    }
   }
 
   Future<void> _onDetect(BarcodeCapture capture) async {
@@ -2237,6 +2621,10 @@ class _ScannerPageState extends ConsumerState<ScannerPage>
 }
 
 class _PermDeniedView extends StatelessWidget {
+  const _PermDeniedView({required this.onPickAlbum});
+
+  final VoidCallback onPickAlbum;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -2272,10 +2660,27 @@ class _PermDeniedView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 22),
-            FilledButton.icon(
-              onPressed: AppSettings.open,
-              icon: const Icon(Icons.settings_outlined, size: 18),
-              label: Text(l10n.scannerPermOpenSettings),
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: AppSettings.open,
+                  icon: const Icon(Icons.settings_outlined, size: 18),
+                  label: Text(l10n.scannerPermOpenSettings),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('scanner-perm-pick-album'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white38),
+                  ),
+                  onPressed: onPickAlbum,
+                  icon: const Icon(Icons.photo_library_outlined, size: 18),
+                  label: Text(l10n.scannerPickAlbum),
+                ),
+              ],
             ),
           ],
         ),

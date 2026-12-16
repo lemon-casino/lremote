@@ -63,19 +63,52 @@ class DeviceListNotifier extends Notifier<List<RemoteDevice>> {
   });
 
   Future<void> updateDesktopName(RemoteDevice source, String name) =>
-      _enqueue(() async {
-        final current = _device(source.id);
-        final displayName = RemoteDevice.readDesktopName(name);
-        if (current == null ||
-            current.baseUrl != source.baseUrl ||
-            (current.capability != null &&
-                current.capability != source.capability) ||
-            displayName == null ||
-            current.desktopName == displayName) {
-          return;
-        }
-        await _update(current.copyWith(desktopName: displayName));
-      });
+      recordOnlineSession(source, desktopName: name);
+
+  Future<void> recordOnlineSession(
+    RemoteDevice source, {
+    String? desktopName,
+    DateTime? connectedAt,
+  }) => _enqueue(() async {
+    final current = _device(source.id);
+    if (current == null ||
+        current.baseUrl != source.baseUrl ||
+        (current.capability != null &&
+            current.capability != source.capability)) {
+      return;
+    }
+    final cleanName = desktopName != null
+        ? RemoteDevice.readDesktopName(desktopName)
+        : null;
+    final nextName = cleanName ?? current.desktopName;
+    final now = connectedAt ?? DateTime.now();
+    final prevConnected = current.lastConnectedAt;
+    final timeNeedsFlush =
+        prevConnected == null ||
+        now.difference(prevConnected).inSeconds.abs() >= 60;
+    final nameChanged = nextName != current.desktopName;
+    final authChanged = current.authState != DeviceAuthState.authorized;
+    if (!nameChanged && !authChanged && !timeNeedsFlush) {
+      return;
+    }
+    await _update(
+      current.copyWith(
+        desktopName: nextName,
+        lastConnectedAt: now,
+        authState: DeviceAuthState.authorized,
+      ),
+    );
+  });
+
+  Future<void> markAuthRevoked(RemoteDevice source) => _enqueue(() async {
+    final current = _device(source.id);
+    if (current == null ||
+        current.baseUrl != source.baseUrl ||
+        current.authState == DeviceAuthState.revoked) {
+      return;
+    }
+    await _update(current.copyWith(authState: DeviceAuthState.revoked));
+  });
 
   bool isPinned(RemoteDevice device) => device.pinned;
 
@@ -169,6 +202,12 @@ class DeviceListNotifier extends Notifier<List<RemoteDevice>> {
             ? target.desktopName
             : null,
         createdAt: target.createdAt,
+        lastConnectedAt: target.baseUrl == parsed.baseUrl
+            ? target.lastConnectedAt
+            : null,
+        authState: parsed.capability != null
+            ? DeviceAuthState.pending
+            : DeviceAuthState.authorized,
         pinned: target.pinned,
       ),
     );
@@ -338,3 +377,27 @@ class RelockDelayNotifier extends Notifier<int> {
 final relockDelayProvider = NotifierProvider<RelockDelayNotifier, int>(
   RelockDelayNotifier.new,
 );
+
+class ClientDeviceNameNotifier extends Notifier<String> {
+  @override
+  String build() {
+    _load();
+    return '';
+  }
+
+  Future<void> _load() async {
+    final saved = await DeviceStore.instance.clientDeviceName();
+    if (ref.mounted) state = saved;
+  }
+
+  Future<void> setName(String raw) async {
+    await DeviceStore.instance.setClientDeviceName(raw);
+    final sanitized = RemoteDevice.readDesktopName(raw) ?? '';
+    if (ref.mounted) state = sanitized;
+  }
+}
+
+final clientDeviceNameProvider =
+    NotifierProvider<ClientDeviceNameNotifier, String>(
+      ClientDeviceNameNotifier.new,
+    );

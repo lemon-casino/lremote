@@ -56,14 +56,24 @@ function open({
     },
   };
   const window = { localStorage, sessionStorage };
+  const pushed = [];
+  window.flutter_inappwebview = {
+    callHandler(name, payload) {
+      pushed.push([name, payload]);
+    },
+  };
   window.top = top ? window : {};
   const context = vm.createContext({ window, Storage, location, history, URLSearchParams });
   const install = vm.runInContext(script, context);
-  install(origin, '/p/' + roomId, roomId, deviceId, recoveryRooms);
+  install(origin, '/p/' + roomId, roomId, deviceId, recoveryRooms, arguments[0]?.clientDeviceName);
   return {
     get state() {
       return window.__lremotePairingState;
     },
+    get clientDeviceName() {
+      return window.__lremoteClientDeviceName;
+    },
+    pushed,
     location,
     localStorage,
     sessionStorage,
@@ -187,4 +197,16 @@ test('main document at the exact HTTPS origin, port and room is required', () =>
     assert.equal(page.state, undefined);
     assert.equal(backing.get(key), credential(firstRoom));
   }
+});
+
+test('exposes optional client device name only in the exact room and pushes pairing state events', () => {
+  const backing = new Map();
+  const page = open({ backing, clientDeviceName: '  Lemon 的手机  ' });
+  assert.equal(page.clientDeviceName, 'Lemon 的手机');
+  page.localStorage.setItem(key, credential(firstRoom));
+  assert.deepEqual(page.pushed, [['lremotePairing', 'stored']]);
+
+  const rescanned = open({ backing, clientDeviceName: 'Lemon 的手机' });
+  rescanned.localStorage.removeItem(key);
+  assert.deepEqual(rescanned.pushed, [['lremotePairing', 'retry']]);
 });

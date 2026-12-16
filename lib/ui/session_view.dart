@@ -14,6 +14,7 @@ import '../services/webview_proxy.dart';
 import '../services/worker_connection.dart';
 import '../services/worker_toolbox.dart';
 import '../services/worker_webview.dart';
+import '../state/app_lifecycle.dart';
 import '../state/proxy_settings.dart' as proxy_state;
 import '../state/session_pool.dart';
 import '../state/session_status.dart';
@@ -22,7 +23,9 @@ import 'haptics.dart';
 import 'manage_page.dart';
 import 'proxy_prompt_sheet.dart';
 import 'proxy_settings_page.dart';
+import 'sheet_shell.dart';
 import 'status_led.dart';
+import 'tactile_button.dart';
 import 'worker_toolbox_sheet.dart';
 
 final _documentStartSupported = FutureProvider<bool>((ref) async {
@@ -60,15 +63,16 @@ class SessionView extends ConsumerStatefulWidget {
 
 class _SessionViewState extends ConsumerState<SessionView> {
   static const _scriptTimeout = Duration(seconds: 3);
+  static const _backHookTimeout = Duration(milliseconds: 350);
   static const _slowLoadThreshold = Duration(seconds: 6);
   static const _bootStallThreshold = Duration(seconds: 5);
 
   late RemoteDevice _entry = widget.device;
+  String _clientNameUsed = '';
   late WorkerWebView? _room = WorkerWebView.forDevice(_entry);
   InAppWebViewController? _controller;
   SessionStatus _status = SessionStatus.loading;
-  Timer? _pairingProbe;
-  Timer? _connectionProbe;
+  Timer? _bootStallTimer;
   Timer? _slowLoadTimer;
   int _documentGeneration = 0;
   int? _checkingConnectionGeneration;
@@ -77,6 +81,8 @@ class _SessionViewState extends ConsumerState<SessionView> {
   int? _checkingPairingGeneration;
   bool _retryUsed = false;
   bool _toolboxOpen = false;
+  bool _immersive = false;
+  bool _handlingBack = false;
   bool _roomMissing = false;
   int _loadProgress = 0;
   String? _phase;
@@ -85,12 +91,26 @@ class _SessionViewState extends ConsumerState<SessionView> {
   bool _slowLoadHint = false;
   bool _assetLoadFailed = false;
   DateTime? _loadStoppedAt;
+  int _lastSeenApprovals = 0;
 
   @override
   void initState() {
     super.initState();
     // The plugin's debug event payload includes the invitation fragment.
     PlatformInAppWebViewController.debugLoggingSettings.enabled = false;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final configuredName = ref.read(clientDeviceNameProvider);
+    if (_controller == null && configuredName != _clientNameUsed) {
+      _clientNameUsed = configuredName;
+      _room = WorkerWebView.forDevice(
+        _entry,
+        clientDeviceName: _clientNameUsed,
+      );
+    }
   }
 
   @override
@@ -104,11 +124,13 @@ class _SessionViewState extends ConsumerState<SessionView> {
       // A new fragment on an existing document does not re-run SPA bootstrap.
       // Remount the platform view so only the new QR participates.
       _entry = device;
-      _room = WorkerWebView.forDevice(device);
+      _clientNameUsed = ref.read(clientDeviceNameProvider);
+      _room = WorkerWebView.forDevice(
+        device,
+        clientDeviceName: _clientNameUsed,
+      );
       _controller = null;
-      _stopProbe();
-      _stopConnectionProbe();
-      _cancelSlowLoadTimer();
+      _resetDocumentWatches();
       _retryUsed = false;
       _roomMissing = false;
       _loadProgress = 0;
@@ -118,6 +140,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
       _slowLoadHint = false;
       _assetLoadFailed = false;
       _loadStoppedAt = null;
+      _lastSeenApprovals = 0;
       _status = SessionStatus.loading;
       _webViewKey++;
     }
@@ -125,15 +148,20 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
   @override
   void dispose() {
-    _stopProbe();
-    _stopConnectionProbe();
+    _cancelBootStallTimer();
     _cancelSlowLoadTimer();
     super.dispose();
   }
 
-  void _stopProbe() {
-    _pairingProbe?.cancel();
-    _pairingProbe = null;
+  void _cancelBootStallTimer() {
+    _bootStallTimer?.cancel();
+    _bootStallTimer = null;
+  }
+
+  void _resetDocumentWatches() {
+    _documentGeneration++;
+    _cancelBootStallTimer();
+    _cancelSlowLoadTimer();
   }
 
   void _cancelSlowLoadTimer() {
@@ -153,6 +181,17 @@ class _SessionViewState extends ConsumerState<SessionView> {
       }
       if (!_slowLoadHint) setState(() => _slowLoadHint = true);
     });
+  }
+
+  void _armBootStallTimer(InAppWebViewController controller, int generation) {
+    _cancelBootStallTimer();
+    _bootStallTimer = Timer(
+      _bootStallThreshold + const Duration(milliseconds: 150),
+      () {
+        if (!_isCurrent(controller, generation)) return;
+        unawaited(_checkConnection(controller, generation));
+      },
+    );
   }
 
   void _report(SessionStatus status, {String? errorDetail}) {
@@ -198,8 +237,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
   void _loadStarted(InAppWebViewController controller, Uri? url) {
     if (!_isCurrent(controller)) return;
-    _stopProbe();
-    _stopConnectionProbe();
+    _resetDocumentWatches();
     _loadProgress = 0;
     _phase = 'booting';
     _closeCode = null;
@@ -208,14 +246,11 @@ class _SessionViewState extends ConsumerState<SessionView> {
     _loadStoppedAt = null;
     _report(SessionStatus.loading);
     _armSlowLoadTimer();
-    if (_room?.matchesRoom(url) == true) _startConnectionProbe(controller);
   }
 
   void _loadFailed(InAppWebViewController controller, {String? detail}) {
     if (!_isCurrent(controller)) return;
-    _stopProbe();
-    _stopConnectionProbe();
-    _cancelSlowLoadTimer();
+    _resetDocumentWatches();
     _report(SessionStatus.error, errorDetail: detail);
   }
 
@@ -249,32 +284,14 @@ class _SessionViewState extends ConsumerState<SessionView> {
             .read(sessionStatusProvider.notifier)
             .report(widget.device.id, SessionStatus.ready);
       }
-      _startConnectionProbe(controller);
+      _armBootStallTimer(controller, generation);
       unawaited(_checkConnection(controller, generation));
       if (widget.device.capability != null) {
-        _stopProbe();
-        _pairingProbe = Timer.periodic(const Duration(seconds: 1), (_) {
-          unawaited(_checkPairing(controller));
-        });
-        await _checkPairing(controller);
+        await _applyPairingState(controller, generation, state);
       }
     } catch (_) {
       if (_isCurrent(controller, generation)) _loadFailed(controller);
     }
-  }
-
-  void _stopConnectionProbe() {
-    _documentGeneration++;
-    _connectionProbe?.cancel();
-    _connectionProbe = null;
-  }
-
-  void _startConnectionProbe(InAppWebViewController controller) {
-    if (_connectionProbe != null) return;
-    final generation = _documentGeneration;
-    _connectionProbe = Timer.periodic(const Duration(milliseconds: 1500), (_) {
-      unawaited(_checkConnection(controller, generation));
-    });
   }
 
   Future<void> _checkConnection(
@@ -288,87 +305,115 @@ class _SessionViewState extends ConsumerState<SessionView> {
 
     _checkingConnectionGeneration = generation;
     try {
-      final l10n = AppLocalizations.of(context);
-      final source = widget.device;
       final result = await controller
           .evaluateJavascript(source: WorkerConnection.readDetailState)
           .timeout(_scriptTimeout);
       if (!_isCurrent(controller, generation)) return;
-      final details = WorkerConnection.readDetails(result);
-      final nextPhase = details.phase;
-      final nextCloseCode = details.closeCode;
-
-      if (details.bootError != null && details.state != 'online') {
-        _loadFailed(controller, detail: l10n?.sessionAssetLoadFailed);
-        return;
-      }
-
-      if (details.bootLoading &&
-          details.state != 'online' &&
-          (nextPhase == null || nextPhase == 'booting')) {
-        if (_assetLoadFailed) {
-          _loadFailed(controller, detail: l10n?.sessionAssetLoadFailed);
-          return;
-        }
-        final stoppedAt = _loadStoppedAt;
-        if (stoppedAt != null &&
-            DateTime.now().difference(stoppedAt) >= _bootStallThreshold) {
-          _loadFailed(controller, detail: l10n?.sessionBootStalledDetail);
-          return;
-        }
-      }
-
-      final state = details.state;
-      final desktopName = details.desktopName;
-      final reachedInteractive =
-          state == 'online' || nextPhase == 'waiting-confirm';
-      if (reachedInteractive) _cancelSlowLoadTimer();
-
-      final roomMissing = state == 'room-missing';
-      final clearSlow = reachedInteractive && _slowLoadHint;
-      final promoteReady =
-          state == 'online' && _status == SessionStatus.loading;
-      if (nextPhase != _phase ||
-          nextCloseCode != _closeCode ||
-          roomMissing != _roomMissing ||
-          clearSlow ||
-          promoteReady) {
-        setState(() {
-          _phase = nextPhase;
-          _closeCode = nextCloseCode;
-          _roomMissing = roomMissing;
-          if (reachedInteractive) _slowLoadHint = false;
-          if (promoteReady) {
-            _status = SessionStatus.ready;
-            _loadProgress = 100;
-          }
-        });
-      }
-
-      final status = switch (state) {
-        'online' => SessionStatus.online,
-        'offline' || 'room-missing' => SessionStatus.offline,
-        'connecting' when _status != SessionStatus.loading =>
-          SessionStatus.ready,
-        _ => null,
-      };
-      if (status != null) {
-        ref
-            .read(sessionStatusProvider.notifier)
-            .report(widget.device.id, status);
-        if (status == SessionStatus.online &&
-            desktopName != null &&
-            desktopName != widget.device.desktopName) {
-          await ref
-              .read(deviceListProvider.notifier)
-              .updateDesktopName(source, desktopName);
-        }
-      }
+      await _applyConnectionPayload(controller, generation, result);
     } catch (_) {
       // During page transitions the JavaScript context can disappear.
     } finally {
       if (_checkingConnectionGeneration == generation) {
         _checkingConnectionGeneration = null;
+      }
+    }
+  }
+
+  Future<void> _applyConnectionPayload(
+    InAppWebViewController controller,
+    int generation,
+    Object? rawPayload,
+  ) async {
+    if (!_isCurrent(controller, generation)) return;
+    final l10n = AppLocalizations.of(context);
+    final source = widget.device;
+    final details = WorkerConnection.readDetails(rawPayload);
+    final nextPhase = details.phase;
+    final nextCloseCode = details.closeCode;
+
+    if (details.bootError != null && details.state != 'online') {
+      _loadFailed(controller, detail: l10n?.sessionAssetLoadFailed);
+      return;
+    }
+
+    if (details.bootLoading &&
+        details.state != 'online' &&
+        (nextPhase == null || nextPhase == 'booting')) {
+      if (_assetLoadFailed) {
+        _loadFailed(controller, detail: l10n?.sessionAssetLoadFailed);
+        return;
+      }
+      final stoppedAt = _loadStoppedAt;
+      if (stoppedAt != null &&
+          DateTime.now().difference(stoppedAt) >= _bootStallThreshold) {
+        _loadFailed(controller, detail: l10n?.sessionBootStalledDetail);
+        return;
+      }
+    } else if (details.state == 'online' ||
+        (nextPhase != null && nextPhase != 'booting')) {
+      _cancelBootStallTimer();
+    }
+
+    final state = details.state;
+    final desktopName = details.desktopName;
+    final reachedInteractive =
+        state == 'online' || nextPhase == 'waiting-confirm';
+    if (reachedInteractive) _cancelSlowLoadTimer();
+
+    final roomMissing = state == 'room-missing';
+    final clearSlow = reachedInteractive && _slowLoadHint;
+    final promoteReady = state == 'online' && _status == SessionStatus.loading;
+    if (nextPhase != _phase ||
+        nextCloseCode != _closeCode ||
+        roomMissing != _roomMissing ||
+        clearSlow ||
+        promoteReady) {
+      setState(() {
+        _phase = nextPhase;
+        _closeCode = nextCloseCode;
+        _roomMissing = roomMissing;
+        if (reachedInteractive) _slowLoadHint = false;
+        if (promoteReady) {
+          _status = SessionStatus.ready;
+          _loadProgress = 100;
+        }
+      });
+    }
+
+    final telemetry = WorkspaceTelemetry(
+      workspaceName: details.workspaceName,
+      gitBranch: details.gitBranch,
+      agentState: details.agentState,
+      runningTasks: details.runningTasks,
+      pendingApprovals: details.pendingApprovals,
+      rttMs: state == 'online' ? details.rttMs : null,
+      reconnectCount: details.reconnectCount,
+    );
+    ref
+        .read(sessionTelemetryProvider.notifier)
+        .report(widget.device.id, telemetry);
+
+    if (details.pendingApprovals > _lastSeenApprovals &&
+        details.pendingApprovals > 0) {
+      ZrHaptics.tap();
+    }
+    _lastSeenApprovals = details.pendingApprovals;
+
+    final status = switch (state) {
+      'online' => SessionStatus.online,
+      'offline' || 'room-missing' => SessionStatus.offline,
+      'connecting' when _status != SessionStatus.loading => SessionStatus.ready,
+      _ => null,
+    };
+    if (status != null) {
+      ref.read(sessionStatusProvider.notifier).report(widget.device.id, status);
+      if (status == SessionStatus.online) {
+        await ref
+            .read(deviceListProvider.notifier)
+            .recordOnlineSession(source, desktopName: desktopName);
+      } else if (nextPhase == 'revoked' ||
+          (nextCloseCode == 4002 && source.capability == null)) {
+        await ref.read(deviceListProvider.notifier).markAuthRevoked(source);
       }
     }
   }
@@ -381,7 +426,6 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final paired = _entry;
     if (paired.capability == null ||
         widget.device.capability != paired.capability) {
-      _stopProbe();
       return;
     }
     _checkingPairingGeneration = generation;
@@ -389,21 +433,9 @@ class _SessionViewState extends ConsumerState<SessionView> {
       final state = await controller
           .evaluateJavascript(source: WorkerWebView.readState)
           .timeout(_scriptTimeout);
-      if (!_isCurrent(controller, generation) ||
-          widget.device.capability != paired.capability) {
-        return;
-      }
-      if (state == 'stored') {
-        await ref.read(deviceListProvider.notifier).clearCapability(paired);
-        if (_isCurrent(controller, generation)) _stopProbe();
-      } else if (state == 'retry' && !_retryUsed) {
-        _retryUsed = true;
-        _stopProbe();
-        await _reload(controller);
-      }
+      await _applyPairingState(controller, generation, state);
     } catch (_) {
-      // A closed or navigating view can reject the read. The next read is
-      // bound to the current document and does not carry credentials.
+      // A closed or navigating view can reject the read.
     } finally {
       if (_checkingPairingGeneration == generation) {
         _checkingPairingGeneration = null;
@@ -411,11 +443,67 @@ class _SessionViewState extends ConsumerState<SessionView> {
     }
   }
 
+  Future<void> _applyPairingState(
+    InAppWebViewController controller,
+    int generation,
+    Object? state,
+  ) async {
+    final paired = _entry;
+    if (!_isCurrent(controller, generation) ||
+        paired.capability == null ||
+        widget.device.capability != paired.capability) {
+      return;
+    }
+    if (state == 'stored') {
+      await ref.read(deviceListProvider.notifier).clearCapability(paired);
+    } else if (state == 'retry' && !_retryUsed) {
+      _retryUsed = true;
+      await _reload(controller);
+    }
+  }
+
   void _goHome() {
+    if (_immersive) {
+      setState(() => _immersive = false);
+    }
     ZrHaptics.tap();
     ref
         .read(activeTabProvider.notifier)
         .set(ref.read(deviceListProvider).length);
+  }
+
+  Future<void> _handleSystemBack({required bool hasError}) async {
+    if (_handlingBack) return;
+    _handlingBack = true;
+    try {
+      final controller = _controller;
+      final room = _room;
+      if (controller != null &&
+          room != null &&
+          !hasError &&
+          _status == SessionStatus.ready) {
+        try {
+          final consumed = await controller
+              .evaluateJavascript(source: WorkerConnection.handleBackScript)
+              .timeout(_backHookTimeout);
+          if (consumed == true || consumed == 'true') {
+            ZrHaptics.tap();
+            return;
+          }
+        } catch (_) {
+          // Fall back to host navigation if JS evaluation times out or fails.
+        }
+      }
+      if (!mounted) return;
+      if (_immersive) {
+        ZrHaptics.tap();
+        setState(() => _immersive = false);
+        return;
+      }
+      _goHome();
+    } finally {
+      _handlingBack = false;
+    }
   }
 
   void _refresh() {
@@ -425,8 +513,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
       ref.invalidate(_documentStartSupported);
       return;
     }
-    _stopProbe();
-    _stopConnectionProbe();
+    _resetDocumentWatches();
     _loadProgress = 0;
     _phase = 'booting';
     _closeCode = null;
@@ -443,7 +530,11 @@ class _SessionViewState extends ConsumerState<SessionView> {
     try {
       final current = await controller.getUrl();
       if (!_isCurrent(controller, generation)) return;
-      final target = WorkerWebView.forDevice(widget.device)?.url;
+      final clientName = ref.read(clientDeviceNameProvider);
+      final target = WorkerWebView.forDevice(
+        widget.device,
+        clientDeviceName: clientName,
+      )?.url;
       if (target == null) {
         _loadFailed(controller);
       } else if (current?.toString() == target.toString()) {
@@ -452,7 +543,11 @@ class _SessionViewState extends ConsumerState<SessionView> {
         // A fragment-only navigation leaves the current SPA bootstrapped.
         setState(() {
           _entry = widget.device;
-          _room = WorkerWebView.forDevice(_entry);
+          _clientNameUsed = clientName;
+          _room = WorkerWebView.forDevice(
+            _entry,
+            clientDeviceName: _clientNameUsed,
+          );
           _controller = null;
           _webViewKey++;
         });
@@ -476,6 +571,135 @@ class _SessionViewState extends ConsumerState<SessionView> {
         ),
       ),
     );
+  }
+
+  Future<void> _showQuickDeviceSwitcher() async {
+    ZrHaptics.tap();
+    final l10n = AppLocalizations.of(context)!;
+    final choice = await showZrSheet<int>(
+      context: context,
+      builder: (sheetContext) {
+        return Consumer(
+          builder: (context, sheetRef, _) {
+            final zt = context.zt;
+            final devices = sheetRef.watch(deviceListProvider);
+            final statuses = sheetRef.watch(sessionStatusProvider);
+            final telemetries = sheetRef.watch(sessionTelemetryProvider);
+            final maxHeight = MediaQuery.sizeOf(context).height * 0.62;
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+                    child: Text(
+                      l10n.quickSwitcherTitle,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: zt.textHi,
+                      ),
+                    ),
+                  ),
+                  Divider(height: 1, color: zt.hairline),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: devices.length,
+                      separatorBuilder: (_, _) => Container(
+                        height: 1,
+                        margin: const EdgeInsets.symmetric(horizontal: 16),
+                        color: zt.hairline,
+                      ),
+                      itemBuilder: (context, idx) {
+                        final item = devices[idx];
+                        final st = statuses[item.id];
+                        final tel = telemetries[item.id];
+                        final selected = item.id == widget.device.id;
+                        final subParts = <String>[
+                          deviceStatusLabel(st, l10n),
+                          if (st == SessionStatus.online &&
+                              tel?.workspaceName != null)
+                            tel!.workspaceName!,
+                          if (st == SessionStatus.online &&
+                              tel != null &&
+                              tel.isWaitingApproval)
+                            l10n.agentPendingApprovals(tel.pendingApprovals)
+                          else if (st == SessionStatus.online &&
+                              tel != null &&
+                              tel.isAgentRunning)
+                            l10n.agentStateRunning,
+                        ];
+                        return ListTile(
+                          key: ValueKey('quick-switch-device-${item.id}'),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 2,
+                          ),
+                          leading: StatusLed(status: st, size: 9),
+                          title: Text(
+                            item.displayName(l10n),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: zt.textHi,
+                            ),
+                          ),
+                          subtitle: Text(
+                            subParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: (tel != null && tel.isWaitingApproval)
+                                  ? zt.warn
+                                  : zt.textLo,
+                            ),
+                          ),
+                          trailing: selected
+                              ? Icon(
+                                  Icons.check_circle_rounded,
+                                  size: 19,
+                                  color: zt.accent,
+                                )
+                              : null,
+                          onTap: () => Navigator.pop(sheetContext, idx),
+                        );
+                      },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+                    child: TactileButton(
+                      key: const Key('quick-switch-back-library'),
+                      icon: const Icon(Icons.devices_outlined, size: 16),
+                      label: l10n.quickSwitcherBackToLibrary,
+                      onPressed: () =>
+                          Navigator.pop(sheetContext, devices.length),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (choice == null || !mounted) return;
+    final count = ref.read(deviceListProvider).length;
+    if (choice == count) {
+      _goHome();
+    } else if (choice >= 0 && choice < count) {
+      if (_immersive) setState(() => _immersive = false);
+      ZrHaptics.tap();
+      ref.read(activeTabProvider.notifier).set(choice);
+    }
   }
 
   Future<void> _openToolbox() async {
@@ -638,6 +862,7 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final supported = ref.read(_documentStartSupported).asData?.value;
     final session =
         ref.read(sessionStatusProvider)[widget.device.id] ?? _status;
+    final telemetry = ref.read(sessionTelemetryProvider)[widget.device.id];
     final proxy = ref.read(proxy_state.proxySettingsProvider).asData?.value;
     final relayStats =
         (proxy != null && proxy.appliesTo(widget.device.id) && proxy.isValid)
@@ -654,10 +879,24 @@ class _SessionViewState extends ConsumerState<SessionView> {
     };
     final origin = _room?.url.origin;
     final appVersion = PackageInfo.fromPlatform();
+    final workspaceLabel = telemetry?.workspaceName != null
+        ? (telemetry!.gitBranch != null
+              ? '${telemetry.workspaceName} (${telemetry.gitBranch})'
+              : telemetry.workspaceName!)
+        : null;
+    final aiStateLabel = telemetry == null
+        ? null
+        : (telemetry.isWaitingApproval
+              ? l10n.agentPendingApprovals(telemetry.pendingApprovals)
+              : (telemetry.isAgentRunning
+                    ? l10n.agentStateRunning
+                    : l10n.agentStateIdle));
+
     final action = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l10n.workerToolDiagnostics),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -668,6 +907,24 @@ class _SessionViewState extends ConsumerState<SessionView> {
               Text(
                 l10n.diagnosticsPhaseLine(_phaseLabel(_phase, session, l10n)),
               ),
+            ],
+            if (telemetry?.rttMs != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                l10n.diagnosticsRttLine(
+                  telemetry!.rttMs!,
+                  telemetry.reconnectCount,
+                ),
+              ),
+            ] else if ((telemetry?.reconnectCount ?? 0) > 0) ...[
+              const SizedBox(height: 4),
+              Text(
+                l10n.diagnosticsReconnectsOnlyLine(telemetry!.reconnectCount),
+              ),
+            ],
+            if (workspaceLabel != null && aiStateLabel != null) ...[
+              const SizedBox(height: 4),
+              Text(l10n.diagnosticsWorkspaceLine(workspaceLabel, aiStateLabel)),
             ],
             if (_closeCode != null) ...[
               const SizedBox(height: 4),
@@ -746,6 +1003,177 @@ class _SessionViewState extends ConsumerState<SessionView> {
     } else if (action == 'proxy') {
       await _openProxySettings();
     }
+  }
+
+  Widget _buildAppBarTitle({
+    required BuildContext context,
+    required AppLocalizations l10n,
+    required bool isOnline,
+    required bool proxyApplied,
+    required WorkspaceTelemetry? telemetry,
+  }) {
+    final zt = context.zt;
+    final rtt = telemetry?.rttMs;
+    final highLatency = rtt != null && rtt > 800;
+    final routeLabel = rtt != null
+        ? (proxyApplied
+              ? l10n.sessionRttProxy(rtt)
+              : l10n.sessionRttDirect(rtt))
+        : (proxyApplied ? l10n.proxyBadgeLabel : l10n.directBadgeLabel);
+    final wsPart = telemetry?.workspaceName != null
+        ? (telemetry!.isAgentRunning
+              ? '${telemetry.workspaceName} (${l10n.agentStateRunning})'
+              : telemetry.workspaceName!)
+        : null;
+
+    return InkWell(
+      key: const Key('session-title-switcher'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: _showQuickDeviceSwitcher,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.device.displayName(l10n),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.expand_more_rounded, size: 17, color: zt.textLo),
+              ],
+            ),
+            if (isOnline) ...[
+              const SizedBox(height: 1),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: highLatency ? zt.warn : zt.live,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      wsPart != null ? '$routeLabel · $wsPart' : routeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: highLatency ? zt.warn : zt.textLo,
+                      ),
+                    ),
+                  ),
+                  if (telemetry != null && telemetry.isWaitingApproval) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      key: const Key('session-approval-pill'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: zt.warn.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: zt.warn.withValues(alpha: 0.4),
+                          width: 0.7,
+                        ),
+                      ),
+                      child: Text(
+                        l10n.agentPendingApprovals(telemetry.pendingApprovals),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: zt.warn,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImmersiveOverlay({
+    required BuildContext context,
+    required AppLocalizations l10n,
+    required SessionStatus effectiveStatus,
+    required WorkspaceTelemetry? telemetry,
+  }) {
+    final zt = context.zt;
+    final approvals = telemetry?.pendingApprovals ?? 0;
+    return Positioned(
+      top: MediaQuery.paddingOf(context).top + 8,
+      right: 10,
+      child: Material(
+        color: zt.surface.withValues(alpha: 0.86),
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: approvals > 0 ? zt.warn : zt.hairlineBright,
+            width: 0.8,
+          ),
+        ),
+        elevation: 3,
+        child: InkWell(
+          key: const Key('session-fullscreen-exit'),
+          customBorder: const StadiumBorder(),
+          onTap: () {
+            ZrHaptics.tap();
+            setState(() => _immersive = false);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StatusLed(status: effectiveStatus, size: 7),
+                if (approvals > 0) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    '$approvals',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: zt.warn,
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 5),
+                Tooltip(
+                  message: l10n.sessionFullscreenExit,
+                  child: Icon(
+                    Icons.fullscreen_exit_rounded,
+                    size: 17,
+                    color: zt.textHi,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildStatusBanner({
@@ -923,16 +1351,44 @@ class _SessionViewState extends ConsumerState<SessionView> {
         supportMultipleWindows: false,
         javaScriptCanOpenWindowsAutomatically: false,
         allowFileAccess: false,
-        allowContentAccess: false,
+        // 允许读取系统文件选择器返回的 content:// URI 以支持对话内上传图片/文件，仍禁止 file:// 本地文件访问。
+        allowContentAccess: true,
         thirdPartyCookiesEnabled: false,
         mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
       ),
       onWebViewCreated: (controller) {
         if (!mounted || viewKey != _webViewKey) return;
         _controller = controller;
+        controller.addJavaScriptHandler(
+          handlerName: 'lremoteState',
+          callback: (args) {
+            if (!_isCurrent(controller)) return null;
+            unawaited(
+              _applyConnectionPayload(
+                controller,
+                _documentGeneration,
+                args.isNotEmpty ? args.first : null,
+              ),
+            );
+            return null;
+          },
+        );
+        controller.addJavaScriptHandler(
+          handlerName: 'lremotePairing',
+          callback: (args) {
+            if (!_isCurrent(controller)) return null;
+            unawaited(
+              _applyPairingState(
+                controller,
+                _documentGeneration,
+                args.isNotEmpty ? args.first : null,
+              ),
+            );
+            return null;
+          },
+        );
         _report(SessionStatus.loading);
         _armSlowLoadTimer();
-        _startConnectionProbe(controller);
       },
       shouldOverrideUrlLoading: (_, action) async =>
           !action.isForMainFrame || room.allowsNavigation(action.request.url)
@@ -999,12 +1455,27 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final devices = ref.watch(deviceListProvider);
     final activeIndex = ref.watch(activeTabProvider);
     final liveStatus = ref.watch(sessionStatusProvider)[widget.device.id];
+    final telemetry = ref.watch(sessionTelemetryProvider)[widget.device.id];
     final proxy = ref.watch(proxy_state.proxySettingsProvider).asData?.value;
+    final proxyApplied = proxy?.appliesTo(widget.device.id) ?? false;
     final isActive =
         activeIndex >= 0 &&
         activeIndex < devices.length &&
         devices[activeIndex].id == widget.device.id;
     _opened |= isActive;
+
+    ref.listen<AppLifecycleState>(appLifecycleProvider, (prev, next) {
+      if (next == AppLifecycleState.resumed) {
+        final ctrl = _controller;
+        if (ctrl != null) {
+          unawaited(_checkConnection(ctrl, _documentGeneration));
+          if (widget.device.capability != null) {
+            unawaited(_checkPairing(ctrl));
+          }
+        }
+      }
+    });
+
     final supported = _opened ? ref.watch(_documentStartSupported) : null;
     final room = _room;
     final l10n = AppLocalizations.of(context)!;
@@ -1013,64 +1484,86 @@ class _SessionViewState extends ConsumerState<SessionView> {
     final hasError =
         room == null || unsupported || _status == SessionStatus.error;
     final effectiveStatus = liveStatus ?? _status;
+    final isOnline = liveStatus == SessionStatus.online;
     final showStatusBanner =
-        canOpen &&
-        room != null &&
-        !hasError &&
-        liveStatus != SessionStatus.online;
+        !_immersive && canOpen && room != null && !hasError && !isOnline;
 
     return PopScope(
       canPop: !isActive,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && isActive) _goHome();
+        if (!didPop && isActive) {
+          unawaited(_handleSystemBack(hasError: hasError));
+        }
       },
       child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back),
-            tooltip: l10n.manageTitle,
-            onPressed: _goHome,
-          ),
-          title: Text(widget.device.displayName(l10n)),
-          actions: [
-            IconButton(
-              key: const Key('session-replace-link'),
-              icon: const Icon(Icons.link_rounded),
-              tooltip: l10n.menuReplace,
-              onPressed: () => ManagePage.showReplacePairingLink(
-                context,
-                ref,
-                widget.device,
+        appBar: _immersive
+            ? null
+            : AppBar(
+                leading: IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  tooltip: l10n.manageTitle,
+                  onPressed: _goHome,
+                ),
+                titleSpacing: 0,
+                title: _buildAppBarTitle(
+                  context: context,
+                  l10n: l10n,
+                  isOnline: isOnline,
+                  proxyApplied: proxyApplied,
+                  telemetry: telemetry,
+                ),
+                actions: [
+                  IconButton(
+                    key: const Key('session-fullscreen-toggle'),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.fullscreen_rounded),
+                    tooltip: l10n.sessionFullscreenEnter,
+                    onPressed: () {
+                      ZrHaptics.tap();
+                      setState(() => _immersive = true);
+                    },
+                  ),
+                  IconButton(
+                    key: const Key('session-replace-link'),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.link_rounded),
+                    tooltip: l10n.menuReplace,
+                    onPressed: () => ManagePage.showReplacePairingLink(
+                      context,
+                      ref,
+                      widget.device,
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('session-toolbox'),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.grid_view_rounded),
+                    tooltip: l10n.workerToolboxTitle,
+                    onPressed: _openToolbox,
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.refresh),
+                    tooltip: l10n.refreshTooltip,
+                    onPressed: _refresh,
+                  ),
+                ],
+                bottom: PreferredSize(
+                  preferredSize: const Size.fromHeight(2),
+                  child:
+                      _opened &&
+                          !hasError &&
+                          !_roomMissing &&
+                          _status == SessionStatus.loading
+                      ? LinearProgressIndicator(
+                          minHeight: 2,
+                          value: _loadProgress > 5 && _loadProgress < 100
+                              ? _loadProgress / 100
+                              : null,
+                        )
+                      : const SizedBox(height: 2),
+                ),
               ),
-            ),
-            IconButton(
-              key: const Key('session-toolbox'),
-              icon: const Icon(Icons.grid_view_rounded),
-              tooltip: l10n.workerToolboxTitle,
-              onPressed: _openToolbox,
-            ),
-            IconButton(
-              icon: const Icon(Icons.refresh),
-              tooltip: l10n.refreshTooltip,
-              onPressed: _refresh,
-            ),
-          ],
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(2),
-            child:
-                _opened &&
-                    !hasError &&
-                    !_roomMissing &&
-                    _status == SessionStatus.loading
-                ? LinearProgressIndicator(
-                    minHeight: 2,
-                    value: _loadProgress > 5 && _loadProgress < 100
-                        ? _loadProgress / 100
-                        : null,
-                  )
-                : const SizedBox(height: 2),
-          ),
-        ),
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1085,7 +1578,13 @@ class _SessionViewState extends ConsumerState<SessionView> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (canOpen && room != null) _buildWebView(room),
+                  if (canOpen && room != null)
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: _immersive ? MediaQuery.paddingOf(context).top : 0,
+                      ),
+                      child: _buildWebView(room),
+                    ),
                   if (hasError)
                     ColoredBox(
                       color: Theme.of(context).scaffoldBackgroundColor,
@@ -1164,6 +1663,13 @@ class _SessionViewState extends ConsumerState<SessionView> {
                           ),
                         ),
                       ),
+                    ),
+                  if (_immersive)
+                    _buildImmersiveOverlay(
+                      context: context,
+                      l10n: l10n,
+                      effectiveStatus: effectiveStatus,
+                      telemetry: telemetry,
                     ),
                 ],
               ),

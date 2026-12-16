@@ -28,7 +28,14 @@ class KeepAliveService : Service() {
         var lastStartBlocked = false
             private set
 
+        @Volatile
+        private var currentTitle: String = "LLink 后台守护中"
+
+        @Volatile
+        private var currentBody: String = "正在保持会话监控与事件通知"
+
         private const val CHANNEL_ID = "zr_keep"
+        private const val ALERT_CHANNEL_ID = "zr_alert"
         private const val NOTIFICATION_ID = 901
         private const val WAKE_LOCK_TAG = "zremote:keepalive"
         private const val RETRY_MS = 2000L
@@ -37,6 +44,106 @@ class KeepAliveService : Service() {
             context.startForegroundService(
                 Intent(context, KeepAliveService::class.java),
             )
+        }
+
+        fun updateStatus(context: Context, title: String, body: String) {
+            val nextTitle = title.ifEmpty { "LLink 后台守护中" }.take(80)
+            val nextBody = body.ifEmpty { "正在保持会话监控与事件通知" }.take(140)
+            if (nextTitle == currentTitle && nextBody == currentBody) return
+            currentTitle = nextTitle
+            currentBody = nextBody
+            if (!isRunning) return
+            try {
+                val manager =
+                    context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                ensureKeepChannel(manager)
+                manager.notify(
+                    NOTIFICATION_ID,
+                    createOngoingNotification(context, currentTitle, currentBody),
+                )
+            } catch (_: Exception) {
+            }
+        }
+
+        fun postAlert(context: Context, id: Int, title: String, body: String) {
+            try {
+                val manager =
+                    context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                if (Build.VERSION.SDK_INT >= 26) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(
+                            ALERT_CHANNEL_ID,
+                            "远控审批与任务提醒",
+                            NotificationManager.IMPORTANCE_DEFAULT,
+                        ).apply {
+                            description = "远端 AI 等待审批确认或后台任务完成时提醒"
+                        },
+                    )
+                }
+                val contentIntent = PendingIntent.getActivity(
+                    context,
+                    id,
+                    Intent(context, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                val builder = if (Build.VERSION.SDK_INT >= 26) {
+                    Notification.Builder(context, ALERT_CHANNEL_ID)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Notification.Builder(context)
+                }
+                val notification = builder
+                    .setContentTitle(title.take(80))
+                    .setContentText(body.take(160))
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentIntent(contentIntent)
+                    .setAutoCancel(true)
+                    .build()
+                manager.notify(id, notification)
+            } catch (_: Exception) {
+            }
+        }
+
+        private fun ensureKeepChannel(manager: NotificationManager) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID,
+                        "后台守护",
+                        NotificationManager.IMPORTANCE_LOW,
+                    ).apply {
+                        description = "保持会话监控运行所需的常驻通知"
+                        setShowBadge(false)
+                    },
+                )
+            }
+        }
+
+        private fun createOngoingNotification(
+            context: Context,
+            title: String,
+            body: String,
+        ): Notification {
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(context, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
+            return builder
+                .setContentTitle(title)
+                .setContentText(body)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentIntent(contentIntent)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build()
         }
     }
 
@@ -116,39 +223,9 @@ class KeepAliveService : Service() {
         get() = getSystemService(POWER_SERVICE) as PowerManager
 
     private fun buildNotification(): Notification {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "后台守护",
-                    NotificationManager.IMPORTANCE_LOW,
-                ).apply {
-                    description = "保持会话监控运行所需的常驻通知"
-                    setShowBadge(false)
-                },
-            )
-        }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val builder = if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        return builder
-            .setContentTitle("LLink 后台守护中")
-            .setContentText("正在保持会话监控与事件通知")
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentIntent(contentIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .build()
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        ensureKeepChannel(manager)
+        return createOngoingNotification(this, currentTitle, currentBody)
     }
 
     @SuppressLint("WakelockTimeout")
@@ -163,6 +240,8 @@ class KeepAliveService : Service() {
     }
 
     private fun releaseWakeLock() {
-        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock?.let {
+            if (it.isHeld) it.release()
+        }
     }
 }

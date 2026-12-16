@@ -67,6 +67,69 @@ final class ProxySettings {
 
   bool appliesTo(String id) => enabled && deviceIds.contains(id);
 
+  /// Parses `socks5://[user:pass@]host:port`, `http(s)://...`, or `host:port`.
+  static ProxySettings? tryParseUri(
+    String raw, {
+    ProxyKind defaultKind = ProxyKind.http,
+    bool enabled = true,
+    Set<String> deviceIds = const {},
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.length > 512 || _control.hasMatch(trimmed)) {
+      return null;
+    }
+
+    final hasScheme = trimmed.contains('://');
+    final candidateText = hasScheme ? trimmed : 'http://$trimmed';
+    final uri = Uri.tryParse(candidateText);
+    if (uri == null || !uri.hasPort || uri.host.isEmpty) return null;
+    if (uri.hasQuery || uri.hasFragment) return null;
+    if (uri.path.isNotEmpty && uri.path != '/') return null;
+
+    final ProxyKind kind;
+    if (!hasScheme) {
+      kind = defaultKind;
+    } else {
+      switch (uri.scheme.toLowerCase()) {
+        case 'http':
+          kind = ProxyKind.http;
+        case 'https':
+          kind = ProxyKind.https;
+        case 'socks5' || 'socks5h' || 'socks':
+          kind = ProxyKind.socks5;
+        default:
+          return null;
+      }
+    }
+
+    var username = '';
+    var password = '';
+    if (uri.userInfo.isNotEmpty) {
+      final colon = uri.userInfo.indexOf(':');
+      try {
+        if (colon < 0) {
+          username = Uri.decodeComponent(uri.userInfo);
+        } else {
+          username = Uri.decodeComponent(uri.userInfo.substring(0, colon));
+          password = Uri.decodeComponent(uri.userInfo.substring(colon + 1));
+        }
+      } on ArgumentError {
+        return null;
+      }
+    }
+
+    final parsed = ProxySettings(
+      enabled: enabled,
+      kind: kind,
+      host: normalizeHost(uri.host),
+      port: uri.port,
+      username: username,
+      password: password,
+      deviceIds: Set.unmodifiable(deviceIds),
+    );
+    return parsed.isValid ? parsed : null;
+  }
+
   factory ProxySettings._fromJson(Map<String, dynamic> json) => ProxySettings(
     enabled: json['enabled'] as bool,
     kind: ProxyKind.values.byName(json['kind'] as String),

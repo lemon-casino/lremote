@@ -12,4 +12,17 @@ extension RemoteDeviceDisplay on RemoteDevice {
         ? desktopName ?? (l10n ?? l10nZh).deviceRoomFallback(roomIdSuffix)
         : name;
   }
+
+  /// 当用户设置了本机备注名且与桌面端主机名不同时，返回桌面端主机名作副标题展示。
+  String? get secondaryDesktopName {
+    final custom = label.trim();
+    final desktop = desktopName?.trim();
+    if (custom.isEmpty ||
+        desktop == null ||
+        desktop.isEmpty ||
+        custom == desktop) {
+      return null;
+    }
+    return desktop;
+  }
 }

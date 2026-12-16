@@ -164,6 +164,25 @@ class DeviceStore {
   }
 
   static const _lastDeviceKey = 'zremote.lastDevice';
+  static const _clientDeviceNameKey = 'zremote.clientDeviceName';
+
+  Future<String> clientDeviceName() async {
+    final prefs = await SharedPreferences.getInstance();
+    return RemoteDevice.readDesktopName(
+          prefs.getString(_clientDeviceNameKey),
+        ) ??
+        '';
+  }
+
+  Future<void> setClientDeviceName(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    final sanitized = RemoteDevice.readDesktopName(value);
+    if (sanitized == null) {
+      await prefs.remove(_clientDeviceNameKey);
+    } else {
+      await prefs.setString(_clientDeviceNameKey, sanitized);
+    }
+  }
 
   Future<String?> lastDeviceId() async {
     final prefs = await SharedPreferences.getInstance();

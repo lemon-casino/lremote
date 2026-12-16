@@ -18,10 +18,12 @@ import '../state/theme_mode.dart';
 import '../theme.dart';
 import 'about_page.dart';
 import 'haptics.dart';
+import 'inlaid_well.dart';
 import 'platform_limits_section.dart';
 import 'proxy_settings_page.dart';
 import 'section_label.dart';
 import 'sheet_shell.dart';
+import 'tactile_button.dart';
 
 Future<String?> _showOptionSheet({
   required BuildContext context,
@@ -166,6 +168,8 @@ class SettingsPage extends ConsumerWidget {
                   },
                 ),
                 const _GroupDivider(),
+                const _ClientDeviceNameTile(),
+                const _GroupDivider(),
                 _TileRow(
                   icon: Icons.settings_ethernet,
                   title: l10n.proxySettingsTitle,
@@ -233,6 +237,7 @@ class _GroupDivider extends StatelessWidget {
 
 class _TileRow extends StatelessWidget {
   const _TileRow({
+    super.key,
     required this.title,
     required this.subtitle,
     this.icon,
@@ -665,6 +670,139 @@ class _BatteryTileState extends ConsumerState<_BatteryTile> {
         (_, false) => Icon(Icons.chevron_right, color: context.zt.textLo),
       },
       onTap: _blocked || _ignored != true ? _request : null,
+    );
+  }
+}
+
+class _ClientDeviceNameTile extends ConsumerWidget {
+  const _ClientDeviceNameTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final name = ref.watch(clientDeviceNameProvider);
+    return _TileRow(
+      key: const Key('settings-client-device-name-tile'),
+      title: l10n.settingsClientNameTitle,
+      subtitle: name.isEmpty ? l10n.settingsClientNameUnset : name,
+      icon: Icons.smartphone_rounded,
+      trailing: Icon(Icons.chevron_right, color: context.zt.textLo),
+      onTap: () => _edit(context, ref, name),
+    );
+  }
+
+  Future<void> _edit(
+    BuildContext context,
+    WidgetRef ref,
+    String current,
+  ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final next = await showZrSheet<String>(
+      context: context,
+      builder: (_) => _ClientNameSheet(l10n: l10n, initialName: current),
+    );
+    if (next == null || !context.mounted) return;
+    ZrHaptics.tap();
+    await ref.read(clientDeviceNameProvider.notifier).setName(next);
+  }
+}
+
+class _ClientNameSheet extends StatefulWidget {
+  const _ClientNameSheet({required this.l10n, required this.initialName});
+
+  final AppLocalizations l10n;
+  final String initialName;
+
+  @override
+  State<_ClientNameSheet> createState() => _ClientNameSheetState();
+}
+
+class _ClientNameSheetState extends State<_ClientNameSheet> {
+  late final _controller = TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = widget.l10n;
+    final zt = context.zt;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.settingsClientNameSheetTitle,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+              color: zt.textHi,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            l10n.settingsClientNameSheetSub,
+            style: TextStyle(fontSize: 12, color: zt.textLo),
+          ),
+          const SizedBox(height: 14),
+          InlaidWell(
+            padding: EdgeInsets.zero,
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _controller,
+              builder: (context, value, _) => TextField(
+                key: const Key('settings-client-device-name-input'),
+                controller: _controller,
+                autofocus: true,
+                maxLength: 64,
+                style: const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  filled: false,
+                  border: InputBorder.none,
+                  counterText: '',
+                  hintText: l10n.settingsClientNameHint,
+                  suffixIcon: value.text.isEmpty
+                      ? null
+                      : IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _controller.clear,
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: zt.textTertiary,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: TactileButton(
+                  label: l10n.commonCancel,
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TactileButton(
+                  key: const Key('settings-client-device-name-save'),
+                  variant: TactileVariant.primary,
+                  label: l10n.commonSave,
+                  onPressed: () => Navigator.pop(context, _controller.text),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

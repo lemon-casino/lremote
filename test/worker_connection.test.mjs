@@ -335,3 +335,104 @@ test('Reflect.construct passes native WebSocket as newTarget rather than the Pro
   assert.equal(seenTargets.length, 1);
   assert.equal(seenTargets[0], NativeSocket);
 });
+
+test('pushes coalesced lremoteState updates with ping-pong RTT, reconnect count, and workspace summary', async () => {
+  let clock = 1000;
+  const pushed = [];
+  const winListeners = new Map();
+  class TimedSocket {
+    static OPEN = 1;
+    constructor(url) {
+      this.listeners = new Map();
+      this.url = new URL(url).href;
+      this.readyState = 0;
+      this.sent = [];
+    }
+    addEventListener(event, fn) {
+      if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+      this.listeners.get(event).add(fn);
+    }
+    removeEventListener(event, fn) {
+      this.listeners.get(event)?.delete(fn);
+    }
+    emit(event, details = {}) {
+      if (event === 'open') this.readyState = 1;
+      if (event === 'close') this.readyState = 3;
+      for (const fn of this.listeners.get(event) ?? []) {
+        fn({ isTrusted: true, ...details });
+      }
+    }
+    send(payload) {
+      this.sent.push(payload);
+    }
+  }
+  const location = new URL(origin + path);
+  const window = {
+    WebSocket: TimedSocket,
+    addEventListener(event, fn) {
+      winListeners.set(event, fn);
+    },
+    flutter_inappwebview: {
+      callHandler(name, payload) {
+        pushed.push([name, JSON.parse(payload)]);
+      },
+    },
+  };
+  window.top = window;
+  const performance = { now: () => clock };
+  const context = vm.createContext({ window, URL, location, performance, queueMicrotask });
+  const install = vm.runInContext(script, context);
+  install(origin, path, 'example-room');
+
+  const first = new window.WebSocket(socketUrl);
+  first.emit('open');
+  first.emit('message', {
+    data: JSON.stringify({ type: 'bridge.open', proto: 1, desktopName: 'WorkPC' }),
+  });
+  await Promise.resolve();
+  assert.equal(pushed.at(-1)[0], 'lremoteState');
+  assert.equal(pushed.at(-1)[1][0], 'online');
+  assert.equal(pushed.at(-1)[1][1], 'WorkPC');
+  assert.equal(pushed.at(-1)[1][6], null);
+  assert.equal(pushed.at(-1)[1][7], 0);
+
+  // Heartbeat ping -> pong measures RTT without affecting binary frames
+  const binaryFrame = new Uint8Array([1, 0, 0, 0, 1]);
+  first.send(binaryFrame);
+  assert.equal(first.sent[0], binaryFrame);
+  clock = 2000;
+  first.send('{"type":"ping"}');
+  clock = 2068;
+  first.emit('message', { data: '{"type":"pong"}' });
+  await Promise.resolve();
+  assert.equal(pushed.at(-1)[1][6], 68);
+
+  // Workspace summary event triggers immediate push
+  winListeners.get('lcode:remote-workspace-summary')({
+    detail: {
+      workspaceName: 'zcode-full',
+      gitBranch: 'L-GO',
+      agentState: 'waiting_approval',
+      runningTasks: 1,
+      pendingApprovals: 2,
+    },
+  });
+  await Promise.resolve();
+  assert.deepEqual(pushed.at(-1)[1].slice(8, 13), [
+    'zcode-full',
+    'L-GO',
+    'waiting_approval',
+    1,
+    2,
+  ]);
+
+  // Disconnect and reconnect increments reconnect count
+  first.emit('close', { code: 1006 });
+  const second = new window.WebSocket(socketUrl);
+  second.emit('open');
+  second.emit('message', { data: accepted });
+  await Promise.resolve();
+  assert.equal(pushed.at(-1)[1][0], 'online');
+  assert.equal(pushed.at(-1)[1][6], null);
+  assert.equal(pushed.at(-1)[1][7], 1);
+});
